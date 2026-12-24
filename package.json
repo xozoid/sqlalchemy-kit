@@ -1,0 +1,7 @@
+{
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  },
+  "name": "new-project",
+  "private": true
+}
