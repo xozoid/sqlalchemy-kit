@@ -26,7 +26,7 @@ def _from_scaled(value: int, precision: int) -> PyDecimal:
     return PyDecimal((sign, digits, -precision))
 
 
-class Decimal(TypeDecorator[PyDecimal]):
+class Fixed(TypeDecorator[PyDecimal]):
     """Store fixed-point decimals as scaled integers with configurable precision."""
 
     impl = BigInteger
@@ -46,13 +46,13 @@ class Decimal(TypeDecorator[PyDecimal]):
         super().__init__()
 
     @staticmethod
-    def map(*, precision: int = DEFAULT_PRECISION) -> dict[type[PyDecimal], Decimal]:
+    def map(*, precision: int = DEFAULT_PRECISION) -> dict[type[PyDecimal], Fixed]:
         """Build an annotation map for Python decimals.
 
         Returns:
             A mapping to the configured fixed-point type.
         """
-        return {PyDecimal: Decimal(precision=precision)}
+        return {PyDecimal: Fixed(precision=precision)}
 
     @override
     def process_bind_param(

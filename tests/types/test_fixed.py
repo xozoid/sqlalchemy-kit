@@ -9,17 +9,17 @@ from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
-from sqlalchemy_kit.types import Decimal as SQLDecimal
+from sqlalchemy_kit.types import Fixed
 from tests.models import Base
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
 
-Decimal3 = Annotated[Decimal, mapped_column(SQLDecimal(precision=3))]
-Decimal6 = Annotated[Decimal, mapped_column(SQLDecimal(precision=6))]
-Decimal9 = Annotated[Decimal, mapped_column(SQLDecimal(precision=9))]
-DecimalCustom = Annotated[Decimal, mapped_column(SQLDecimal(precision=2))]
+Decimal3 = Annotated[Decimal, mapped_column(Fixed(precision=3))]
+Decimal6 = Annotated[Decimal, mapped_column(Fixed(precision=6))]
+Decimal9 = Annotated[Decimal, mapped_column(Fixed(precision=9))]
+DecimalCustom = Annotated[Decimal, mapped_column(Fixed(precision=2))]
 
 
 class Amount3(Base):
@@ -151,7 +151,7 @@ def test_decimal_rejects_overflow(
 @pytest.mark.parametrize("precision", [-1, 0])
 def test_configurable_decimal_rejects_nonpositive_precision(precision: int) -> None:
     with pytest.raises(ValueError, match="precision must be positive"):
-        SQLDecimal(precision)
+        Fixed(precision)
 
 
 @pytest.mark.parametrize(
@@ -190,20 +190,20 @@ def test_decimal_truncates_reassignment() -> None:
 
 
 def test_decimal_accepts_minimum_precision() -> None:
-    column_type = SQLDecimal(precision=1)
+    column_type = Fixed(precision=1)
 
     assert column_type.precision == 1
 
 
 @pytest.mark.parametrize("precision", [1, 6, 9])
 def test_decimal_annotation_map_uses_configured_precision(precision: int) -> None:
-    result = SQLDecimal.map(precision=precision)
+    result = Fixed.map(precision=precision)
 
     assert result[Decimal].precision == precision
 
 
 def test_decimal_annotation_map_defaults_to_six_places() -> None:
-    result = SQLDecimal.map()
+    result = Fixed.map()
 
     assert result[Decimal].precision == 6
 
@@ -212,7 +212,7 @@ def test_decimal_truncates_on_newly_configured_mapper() -> None:
     class LateAmount(Base):
         __tablename__ = "sqlalchemy_kit_test_late_amount"
         id: Mapped[int] = mapped_column(primary_key=True)
-        value: Mapped[Decimal] = mapped_column(SQLDecimal(precision=3))
+        value: Mapped[Decimal] = mapped_column(Fixed(precision=3))
 
     instance = LateAmount(value=Decimal("-1.2349"))
 
@@ -228,7 +228,7 @@ def test_decimal_bind_truncates_negative_toward_zero(
     value: Decimal,
     expected: int,
 ) -> None:
-    result = SQLDecimal(precision=2).process_bind_param(value, engine.dialect)
+    result = Fixed(precision=2).process_bind_param(value, engine.dialect)
 
     assert result == expected
 
@@ -243,8 +243,8 @@ def test_decimal_truncates_independently_of_decimal_context(
     with localcontext() as context:
         context.prec = 4
         instance = AmountDefault(value=value)
-        stored = SQLDecimal().process_bind_param(value, engine.dialect)
-        restored = SQLDecimal().process_result_value(stored, engine.dialect)
+        stored = Fixed().process_bind_param(value, engine.dialect)
+        restored = Fixed().process_result_value(stored, engine.dialect)
 
     assert instance.value == expected
     assert stored == (-1234567 if sign else 1234567)

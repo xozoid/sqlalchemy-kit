@@ -9,10 +9,9 @@ import pytest
 from sqlalchemy import inspect, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from sqlalchemy_kit.types import Decimal as SQLDecimal
-from sqlalchemy_kit.types import NormalizeOnRead, UTCDateTime
+from sqlalchemy_kit.types import Fixed, NormalizeOnRead, UTCDateTime
 from tests.types.test_datetime import Event
-from tests.types.test_decimal import Amount3
+from tests.types.test_fixed import Amount3
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -48,10 +47,10 @@ def normalize_spy() -> Iterator[MagicMock]:
         The normalization spy.
     """
     with patch.object(
-        SQLDecimal,
+        Fixed,
         "normalize",
         autospec=True,
-        side_effect=SQLDecimal.normalize,
+        side_effect=Fixed.normalize,
     ) as normalize:
         yield normalize
 
@@ -70,7 +69,7 @@ def test_mapper_with_mixin_and_ordinary_column() -> None:
     class Protected(ProtectedBase):
         __tablename__ = "protected"
         id: Mapped[int] = mapped_column(primary_key=True)
-        value: Mapped[Decimal | None] = mapped_column(SQLDecimal())
+        value: Mapped[Decimal | None] = mapped_column(Fixed())
 
     ProtectedBase.registry.configure()
     item = Protected(id=1, value=None)
@@ -94,8 +93,8 @@ def test_mapper_without_normalized_columns_does_not_require_mixin() -> None:
     PlainBase.registry.dispose()
 
 
-@pytest.mark.parametrize("column_type", [SQLDecimal(), UTCDateTime()])
-def test_mapper_requires_mixin(column_type: SQLDecimal | UTCDateTime) -> None:
+@pytest.mark.parametrize("column_type", [Fixed(), UTCDateTime()])
+def test_mapper_requires_mixin(column_type: Fixed | UTCDateTime) -> None:
     class UnprotectedBase(DeclarativeBase):
         pass
 

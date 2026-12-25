@@ -10,7 +10,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm import Mapper
 
 from sqlalchemy_kit.types.datetime import UTCDateTime
-from sqlalchemy_kit.types.decimal import Decimal
+from sqlalchemy_kit.types.fixed import Fixed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -52,7 +52,7 @@ def _cache_refreshed(
         if attrs is not None and prop.key not in attrs:
             continue
         if (
-            isinstance(prop.columns[0].type, (Decimal, UTCDateTime))
+            isinstance(prop.columns[0].type, (Fixed, UTCDateTime))
             and prop.key in state.dict
         ):
             value = state.dict[prop.key]
@@ -60,7 +60,7 @@ def _cache_refreshed(
 
 
 class NormalizeOnRead:
-    """Normalize Decimal and UTCDateTime mapped attributes when read."""
+    """Normalize Fixed and UTCDateTime mapped attributes when read."""
 
     def __getattribute__(self, name: str) -> object:
         """Return normalized mapped values without replacing their raw state."""
@@ -83,14 +83,14 @@ def _normalized(
     value: object,
     column_type: object,
 ) -> object:
-    if not isinstance(column_type, (Decimal, UTCDateTime)):
+    if not isinstance(column_type, (Fixed, UTCDateTime)):
         return value
     cache = _cache(target)
     cached = cache.get(name)
     if cached is not None and cached[0] is value:
         return cached[1]
     if not (
-        (isinstance(column_type, Decimal) and isinstance(value, PyDecimal))
+        (isinstance(column_type, Fixed) and isinstance(value, PyDecimal))
         or (isinstance(column_type, UTCDateTime) and isinstance(value, dt.datetime))
     ):
         return value
@@ -105,7 +105,7 @@ def _normalized(
 def _require_normalize_on_read(mapper: Mapper[object], model: type[object]) -> None:
     for attribute in mapper.column_attrs:
         if not issubclass(model, NormalizeOnRead) and any(
-            isinstance(column.type, (Decimal, UTCDateTime))
+            isinstance(column.type, (Fixed, UTCDateTime))
             for column in attribute.columns
         ):
             msg = f"{model.__name__}.{attribute.key} requires NormalizeOnRead"

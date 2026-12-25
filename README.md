@@ -197,7 +197,7 @@ limit of one. `any_(session, statement)` checks whether a statement has rows.
   fractional seconds on read. It stores integer Unix seconds in a `BIGINT`.
   `UTCDateTime(microseconds=True)` preserves microseconds and stores integer Unix
   microseconds instead. Existing columns need migration if their units differ.
-- `Decimal()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
+- `Fixed()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
   select another positive number of places. Mapped attributes are truncated toward zero
   on read. The database or driver rejects overflow.
 - `SQLEnum(MyIntEnum)` stores enum values in an `INTEGER` column, preserving the
@@ -206,7 +206,7 @@ limit of one. `any_(session, statement)` checks whether a statement has rows.
   `ValueError`. Parsing external input belongs to the application. `SQLEnum.map()`
   accepts both enum families, including mixed annotation maps.
 
-Mapped `Decimal` and `UTCDateTime` columns require `NormalizeOnRead` on the model or its
+Mapped `Fixed` and `UTCDateTime` columns require `NormalizeOnRead` on the model or its
 declarative base. Reads normalize values to their stored precision without changing
 SQLAlchemy's raw attribute state or issuing a reload. Normalized values are cached per
 instance until the assigned value changes; values loaded from the database are already
@@ -220,13 +220,13 @@ specifying a column type on every model field:
 ```python
 class Base(NormalizeOnRead, DeclarativeBase):
     type_annotation_map = {
-        **Decimal.map(),
+        **Fixed.map(),
         **SQLEnum.map(Status),
         **UTCDateTime.map(),
     }
 ```
 
-Pass `precision` to `Decimal.map()` or `microseconds=True` to `UTCDateTime.map()` to
+Pass `precision` to `Fixed.map()` or `microseconds=True` to `UTCDateTime.map()` to
 change the defaults for that base. Use `Annotated` or an explicit mapped column for
 fields that need a different configuration.
 
