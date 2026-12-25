@@ -4,12 +4,40 @@
 
 ## Overview
 
-SQLAlchemy Kit is a planned lightweight, type-safe toolkit for SQLAlchemy 2.x. Its
-proposed components include context-local session binding, CRUD and lookup helpers,
-custom column types, and typed serialization. Components are intended to remain
-independently usable and leave transaction ownership with the caller.
+SQLAlchemy Kit provides context-local session binding for SQLAlchemy 2.x on Python 3.12
+through 3.15.
 
-The project is at an early stage; these components aren't implemented yet.
+## Session binding
+
+Give each independent model hierarchy its own provider. All subclasses inherit the
+provider; separate bases are isolated unless they explicitly share one.
+
+```python
+from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy_kit import SessionMixin, SessionProvider
+
+
+class Base(SessionMixin, DeclarativeBase):
+    __session_provider__ = SessionProvider()
+
+
+with Session(engine) as session, session.begin(), Base.set_session(session):
+    assert Base.session() is session
+```
+
+A standalone `SessionProvider` exposes the same `set_session()` and `session()` methods.
+An unbound lookup raises SQLAlchemy's `UnboundExecutionError`. Nested bindings restore
+the previous session even when an exception occurs. Binding never commits, rolls back,
+closes, or creates a session; the caller owns the transaction and lifecycle.
+
+Context variables propagate into newly created asynchronous tasks, but that doesn't make
+a synchronous session safe to share between concurrent tasks or threads. Bind a separate
+session for each concurrent unit of work. Async sessions aren't supported. An
+independently committed session can survive another session's rollback; a released
+savepoint remains part of its outer transaction and can't. SQLite allows only one writer
+at a time, so overlapping independent writes can fail with a lock error. SQLite
+transaction configuration also affects savepoint behavior; start a real outer write or
+configure explicit transaction control before relying on an enclosing rollback.
 
 ## Development setup
 

@@ -1,5 +1,6 @@
 Coverage.py
 Dependabot('s)?
 pytest
+savepoint
 sqlalchemy-kit
 uv
