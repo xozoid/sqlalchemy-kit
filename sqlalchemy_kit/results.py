@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Iterator
@@ -69,13 +69,16 @@ def col0[T](
 
 
 def first[T](session: Session, query: Select[T]) -> T | None:
-    """Return the first selected value, limiting the query to one row."""
+    """Return the first selected value, limiting the query to one row.
+
+    Supply a statement without an existing limit or fetch clause.
+    """
     return session.scalars(query.limit(1)).first()
 
 
 def any_[*Ts](session: Session, query: Select[*Ts]) -> bool:
     """Return whether the query has any rows."""
-    return session.scalar(select(query.exists())) is True
+    return session.scalar(select(literal(1)).where(query.exists())) is not None
 
 
 def count[T](session: Session, model: type[T], *criteria: ColumnElement[bool]) -> int:

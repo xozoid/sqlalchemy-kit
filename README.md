@@ -143,6 +143,7 @@ single selected column in batches of 100 by default (pass `yield_per` to change 
 `to_dict_tuple()` maps the first selected column to a tuple of the remaining columns and
 rejects duplicate keys.
 
-`first(session, statement)` returns the first selected value and adds a SQL limit.
-`any_(session, statement)` checks whether a statement has rows.
+`first(session, statement)` returns the first selected value and adds a SQL limit. Pass
+a statement without an existing limit or fetch clause: `first()` replaces either with a
+limit of one. `any_(session, statement)` checks whether a statement has rows.
 `count(session, Model, *criteria)` counts matching model rows with a direct aggregate.

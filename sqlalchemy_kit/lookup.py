@@ -30,4 +30,7 @@ class LookupMixin(SessionMixin):
         Returns:
             A dictionary of keys and values.
         """
-        return to_dict(cls.session(), select(key, value).where(*criteria))
+        return to_dict(
+            cls.session(),
+            select(key, value).select_from(cls).where(*criteria),
+        )

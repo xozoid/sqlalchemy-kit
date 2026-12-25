@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, assert_type
+from typing import TYPE_CHECKING, assert_type, cast
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.dialects import mssql
 
 from sqlalchemy_kit import any_, col0, count, first, to_dict, to_dict_tuple
 from tests.models import Item
@@ -12,6 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from sqlalchemy.orm import ORMExecuteState, Session
+    from sqlalchemy.sql.elements import ClauseElement
 
     assert_type(to_dict(Session(), select(Item.id, Item.name)), dict[int, str])
     assert_type(col0(Session(), select(Item.name)), Iterator[str])
@@ -112,13 +114,15 @@ def test_first_limits_sql(session: Session) -> None:
     statements: list[str] = []
 
     def record(state: ORMExecuteState) -> None:
-        statements.append(str(state.statement))
+        statement = cast("ClauseElement", state.statement)
+        compiled = statement.compile(compile_kwargs={"literal_binds": True})
+        statements.append(str(compiled))
 
     event.listen(session, "do_orm_execute", record)
 
     first(session, select(Item.name))
 
-    assert "LIMIT" in statements[0].upper()
+    assert "LIMIT 1" in statements[0].upper()
 
 
 @pytest.mark.usefixtures("items")
@@ -140,3 +144,18 @@ def test_count_empty_model(session: Session) -> None:
     result = count(session, Item)
 
     assert result == 0
+
+
+@pytest.mark.usefixtures("items")
+def test_any_compiles_for_sql_server(session: Session) -> None:
+    statements: list[str] = []
+
+    def record(state: ORMExecuteState) -> None:
+        statement = cast("ClauseElement", state.statement)
+        statements.append(str(statement.compile(dialect=mssql.dialect())))
+
+    event.listen(session, "do_orm_execute", record)
+
+    any_(session, select(Item.id))
+
+    assert "WHERE EXISTS" in statements[0].upper()
