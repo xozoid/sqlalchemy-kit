@@ -1,44 +1,15 @@
-# new-project
+# sqlalchemy-kit
 
 [![CI][ci-badge]][ci] [![PyPI publishing][pypi-badge]][pypi-url]
 
 ## Overview
 
-This repository is a reusable template for Python packages. It includes Hatchling with
-`hatch-vcs` for builds and Git-derived versions, pytest and coverage for tests, Ruff for
-linting and formatting, `basedpyright` for type checking, and `prek` hooks for local
-checks. Prettier, `Taplo`, Vale, and `codespell` cover formatting and writing checks.
-GitHub Actions runs these checks and publishes tagged releases to PyPI.
+SQLAlchemy Kit is a planned lightweight, type-safe toolkit for SQLAlchemy 2.x. Its
+proposed components include context-local session binding, CRUD and lookup helpers,
+custom column types, and typed serialization. Components are intended to remain
+independently usable and leave transaction ownership with the caller.
 
-## Create a project
-
-On GitHub, select **Use this template**, create a repository under your account or
-organization, and clone that repository.
-
-Replace `new-project` with your distribution name and `new_project` with its Python
-import package name. Rename the `new_project/` directory, update the wheel package in
-`[tool.hatch.build.targets.wheel]`, and change `version-file` in
-`[tool.hatch.build.hooks.vcs]` to the renamed package's `_version.py` path. Adjust
-coverage, isolated test mapping, and `basedpyright` paths in `pyproject.toml`. Update
-the project metadata there, including description, keywords, classifiers, Python
-support, and license as needed. Also change the npm package name in `package.json` and
-the PyPI project URL in `.github/workflows/publish.yml`.
-
-For example, for distribution `sample-tool` and import package `sample_tool`, change the
-project name to `sample-tool`, rename the package directory to `sample_tool/`, and set
-the wheel package to `sample_tool`. Update references in tests and workflow commands,
-including the build import smoke test in `.github/workflows/ci.yml`. Review the Python
-version matrix and tool versions in CI, Dependabot, `pyproject.toml`, `uv.lock`,
-`.pre-commit-config.yaml`, and `package-lock.json` for your project's needs. Configure
-PyPI trusted publishing for the repository's `pypi` GitHub environment and the
-publishing workflow. After creating the new repository, replace `xozoid/python-template`
-in the badge definitions at the bottom with its owner and repository name.
-
-The project initialization skill records the full upstream template commit used during
-adoption in `.agents/skills/update-from-template/HISTORY.md`. Use the
-`update-from-template` skill for later template updates; it preserves project-specific
-changes and updates `HISTORY.md` only after the migration and checks succeed. That file
-tracks the template source, applied revision, and intentionally skipped changes.
+The project is at an early stage; these components aren't implemented yet.
 
 ## Development setup
 
@@ -84,8 +55,8 @@ Actions publishes to PyPI using trusted publishing. The workflow expects a PyPI 
 matching the configured name and a GitHub environment named `pypi`.
 
 [ci]:
-  https://github.com/xozoid/python-template/actions/workflows/ci.yml?query=branch%3Amain
+  https://github.com/xozoid/sqlalchemy-kit/actions/workflows/ci.yml?query=branch%3Amain
 [ci-badge]:
-  https://github.com/xozoid/python-template/actions/workflows/ci.yml/badge.svg?branch=main
-[pypi-badge]: https://img.shields.io/pypi/v/new-project.svg
-[pypi-url]: https://pypi.org/project/new-project/
+  https://github.com/xozoid/sqlalchemy-kit/actions/workflows/ci.yml/badge.svg?branch=main
+[pypi-badge]: https://img.shields.io/pypi/v/sqlalchemy-kit.svg
+[pypi-url]: https://pypi.org/project/sqlalchemy-kit/

@@ -2,7 +2,7 @@
 
 Template-Source: `xozoid/python-template`
 
-Template-Revision: `<full-upstream-commit-sha>`
+Template-Revision: `7b94d5fe2b82b012bada2e4c548f928149a04583`
 
 The revision is the full upstream template commit last fully applied to this project. It
 is not a commit from the target repository. Adoption sets the initial revision to the

@@ -147,4 +147,4 @@ jobs:
         run: |
           tmpdir=$(mktemp -d)
           cd "$tmpdir"
-          /tmp/wheel-test/bin/python -c "from importlib.metadata import version; import new_project; assert new_project.__version__ == version('new-project')"
+          /tmp/wheel-test/bin/python -c "from importlib.metadata import version; import sqlalchemy_kit; assert sqlalchemy_kit.__version__ == version('sqlalchemy-kit')"

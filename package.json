@@ -2,6 +2,6 @@
   "devDependencies": {
     "prettier": "^3.10.3"
   },
-  "name": "new-project",
+  "name": "sqlalchemy-kit",
   "private": true
 }

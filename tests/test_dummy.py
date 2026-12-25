@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from new_project.dummy import answer
+from sqlalchemy_kit.dummy import answer
 
 
 def test_answer_returns_placeholder() -> None:

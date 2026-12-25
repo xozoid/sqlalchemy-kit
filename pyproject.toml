@@ -13,12 +13,12 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
 ]
 dependencies = []
-description = "A Python project."
+description = "A lightweight, type-safe SQLAlchemy toolkit."
 dynamic = ["version"]
-keywords = ["python"]
+keywords = ["sqlalchemy", "typing"]
 license = "MIT"
 license-files = ["LICENSE"]
-name = "new-project"
+name = "sqlalchemy-kit"
 readme = "README.md"
 requires-python = ">=3.12"
 
@@ -44,7 +44,7 @@ test = ["pytest==9.2.0"]
 types = ["basedpyright==1.40.2", { include-group = "test" }]
 
 [tool.basedpyright]
-include = ["new_project", "tests"]
+include = ["sqlalchemy_kit", "tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venv = ".venv"
@@ -57,8 +57,8 @@ show_missing = true
 
 [tool.coverage.run]
 branch = true
-omit = ["new_project/_version.py"]
-source = ["new_project"]
+omit = ["sqlalchemy_kit/_version.py"]
+source = ["sqlalchemy_kit"]
 
 [tool.sync-with-uv.repo-to-package]
 "https://github.com/DetachHead/basedpyright-prek-mirror" = "basedpyright"
@@ -113,7 +113,7 @@ fallback-version = "0.1.0"
 source = "vcs"
 
 [tool.hatch.build.hooks.vcs]
-version-file = "new_project/_version.py"
+version-file = "sqlalchemy_kit/_version.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["new_project"]
+packages = ["sqlalchemy_kit"]
