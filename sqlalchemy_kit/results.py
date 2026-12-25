@@ -2,16 +2,46 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import func, literal, select
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Iterator
+    from collections.abc import Generator, Hashable
+    from types import TracebackType
 
     from sqlalchemy import Select
     from sqlalchemy.orm import Session
     from sqlalchemy.sql.elements import ColumnElement
+
+YIELD_PER = 100
+
+
+class ResultStream[T](Iterator[T], AbstractContextManager["ResultStream[T]"]):
+    """An iterator that closes its result on context exit or explicit close."""
+
+    def __init__(self, generator: Generator[T, None, None]) -> None:
+        """Wrap a result-producing generator."""
+        self._generator = generator
+
+    def __next__(self) -> T:
+        """Return the next value from the stream."""
+        return next(self._generator)
+
+    def close(self) -> None:
+        """Close the stream and release its result."""
+        self._generator.close()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Close the stream without suppressing exceptions."""
+        self.close()
 
 
 def to_dict[K: Hashable, V](session: Session, query: Select[K, V]) -> dict[K, V]:
@@ -58,14 +88,25 @@ def col0[T](
     session: Session,
     query: Select[T],
     *,
-    yield_per: int = 100,
-) -> Iterator[T]:
-    """Iterate over the values of a single-column select.
+    yield_per: int = YIELD_PER,
+) -> ResultStream[T]:
+    """Stream a single-column select using the supplied session.
+
+    The query runs on first iteration. Keep the session open while consuming the
+    stream. Exhaust it, close it, or use it as a context manager.
 
     Returns:
-        An iterator over the selected values.
+        A closeable iterator over the selected values.
     """
-    return iter(session.scalars(query.execution_options(yield_per=yield_per)))
+
+    def iterate() -> Generator[T, None, None]:
+        result = session.scalars(query.execution_options(yield_per=yield_per))
+        try:
+            yield from result
+        finally:
+            result.close()
+
+    return ResultStream(iterate())
 
 
 def first[T](session: Session, query: Select[T]) -> T | None:

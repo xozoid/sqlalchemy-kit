@@ -103,19 +103,32 @@ matching the configured name and a GitHub environment named `pypi`.
 
 Mix `CRUDMixin` and/or `LookupMixin` into a declarative base and assign a
 `SessionProvider` as described above. With a session bound, model classes can use
-`where()` to build a SQLAlchemy `Select`, or `yield_()`, `one()`, `one_or_none()`,
-`first()`, `any_()`, and `count()` with SQL expression criteria. Native SQLAlchemy
-statements remain available for joins and projections.
+`where()` to build a SQLAlchemy `Select`, or `all()`, `yield_()`, `one()`,
+`one_or_none()`, `first()`, `any_()`, and `count()` with SQL expression criteria. Native
+SQLAlchemy statements remain available for joins and projections.
 `Model.with_(Model.id, Model.name)` selects expressions while retaining the model as a
 FROM clause; the returned statement can be composed with `.where()` and executed using
-the session. `yield_()` returns an iterator, fetching rows in batches of 100 by default;
-override `__yield_per__` on the model or base to change the batch size. Consume it while
-the session remains open. `create(**values)` adds and flushes the object.
-`delete_inst()` also flushes by default. Pass `_flush=False` to either to skip the
-immediate flush; SQLAlchemy may still flush pending changes automatically later. Neither
-operation commits. The `_flush` keyword is reserved by `create()`. Constructor and
-update dictionary keys are validated by SQLAlchemy at runtime, not statically checked
-against the model.
+the session. Expressions from unrelated tables can introduce Cartesian products; add
+appropriate joins or criteria when selecting them.
+
+`all()` returns a list. `yield_()` returns a stream that fetches rows in batches of 100
+by default; override `__yield_per__` on the model or base to change the batch size. The
+bound session is captured when `yield_()` is called, and the query starts when the
+stream is first advanced. Keep that session open while iterating. Exhaust the stream,
+call `close()`, or use it as a context manager to release the result when stopping
+early. The same lifetime rules apply to `col0()`. For example:
+
+```python
+with User.yield_() as users:
+    for user in users:
+        if user.name == "Alice":
+            break
+```
+
+`create(**values)` adds and flushes the object, and `delete_inst()` deletes and flushes
+it. `save()` adds an object without an explicit flush, although SQLAlchemy can flush it
+automatically later. None of these operations commits. Constructor and update dictionary
+keys are validated by SQLAlchemy at runtime, not statically checked against the model.
 
 `update(values, *criteria)` and `delete(*criteria)` require at least one criterion. Use
 `update_all(values)` or `delete_all()` to affect every row. A criterion that always
@@ -126,11 +139,12 @@ the matched count reported by the driver, which can vary by dialect; if unavaila
 helper raises `RuntimeError` after executing the statement. Neither bulk nor instance
 operations commit or roll back.
 
-`save()` adds transient or detached objects, `refresh()` reloads a persistent object,
-`delete_inst()` deletes an object, and `expunge_inst()` detaches it. SQLAlchemy's normal
-state restrictions apply. Objects attached to another session are rejected; detached
-objects may be attached to the currently bound session. Bulk methods are class methods
-and should be called on the model class.
+`save()` adds transient or detached objects, `refresh()` reloads a persistent object and
+discards its attribute changes that haven’t been flushed, `delete_inst()` deletes an
+object, and `expunge_inst()` detaches it. SQLAlchemy's normal state restrictions apply.
+Objects attached to another session are rejected; detached objects may be attached to
+the currently bound session. Bulk methods are class methods and should be called on the
+model class.
 
 `Model.lut(Model.id, Model.name, *criteria)` selects only those expressions and returns
 a typed dictionary. `to_dict()` executes a two-column `Select` using an explicit

@@ -3,12 +3,21 @@ from __future__ import annotations
 from sqlalchemy_kit._version import __version__
 from sqlalchemy_kit.crud import CRUDMixin
 from sqlalchemy_kit.lookup import LookupMixin
-from sqlalchemy_kit.results import any_, col0, count, first, to_dict, to_dict_tuple
+from sqlalchemy_kit.results import (
+    ResultStream,
+    any_,
+    col0,
+    count,
+    first,
+    to_dict,
+    to_dict_tuple,
+)
 from sqlalchemy_kit.session import SessionMixin, SessionProvider
 
 __all__ = [
     "CRUDMixin",
     "LookupMixin",
+    "ResultStream",
     "SessionMixin",
     "SessionProvider",
     "__version__",

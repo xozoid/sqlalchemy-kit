@@ -5,14 +5,15 @@ from typing import TYPE_CHECKING, assert_type
 import pytest
 from sqlalchemy import Select, event, inspect, literal, select
 from sqlalchemy.exc import InvalidRequestError, MultipleResultsFound, NoResultFound
-from sqlalchemy.orm import ORMExecuteState, Session
+from sqlalchemy.orm import ORMExecuteState, Session, object_session
 
-from sqlalchemy_kit import CRUDMixin
+from sqlalchemy_kit import CRUDMixin, ResultStream
 from tests.models import Item
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
+    from sqlalchemy.engine import ScalarResult
     from sqlalchemy.sql.elements import ColumnElement
 
     assert_type(Item.where(), Select[Item])
@@ -68,7 +69,8 @@ if TYPE_CHECKING:
         ),
         Select[int, str, int, str, int, str, int, str, int, str],
     )
-    assert_type(Item.yield_(), Iterator[Item])
+    assert_type(Item.yield_(), ResultStream[Item])
+    assert_type(Item.all(Item.id > 0), list[Item])
     assert_type(Item.one(), Item)
     assert_type(Item.one_or_none(), Item | None)
     assert_type(Item.first(), Item | None)
@@ -119,6 +121,25 @@ def test_with_retains_model_from_for_literal(session: Session) -> None:
     result = session.scalars(statement).all()
 
     assert result == [1, 1]
+
+
+@pytest.mark.usefixtures("session")
+def test_all_empty_returns_list() -> None:
+    result = Item.all()
+
+    assert result == []
+
+
+def test_all_returns_all_items(items: list[Item]) -> None:
+    result = Item.all()
+
+    assert set(result) == set(items)
+
+
+def test_all_filters_multiple_criteria(items: list[Item]) -> None:
+    result = Item.all(Item.id > 0, Item.name == "a")
+
+    assert result == [items[0]]
 
 
 def test_yield_filters_matches(items: list[Item]) -> None:
@@ -231,12 +252,13 @@ def test_create_does_not_commit(session: Session) -> None:
     assert session.scalars(select(Item)).all() == []
 
 
-def test_save_adds_transient_item(session: Session) -> None:
+@pytest.mark.usefixtures("session")
+def test_save_adds_transient_item() -> None:
     item = Item(name="a")
 
     item.save()
 
-    assert item in session
+    assert inspect(item).pending
 
 
 def test_save_adds_detached_item(session: Session, items: list[Item]) -> None:
@@ -323,19 +345,81 @@ def test_yield_uses_class_batch_size(
     assert sizes == [2]
 
 
-@pytest.mark.usefixtures("session")
-def test_create_without_flush_is_transiently_pending() -> None:
-    item = Item.create(name="a", _flush=False)
+@pytest.mark.usefixtures("items")
+def test_yield_keeps_session_bound_at_creation(session: Session) -> None:
+    stream = Item.yield_()
+    with Session(session.get_bind()) as other, Item.set_session(other):
+        try:
+            item = next(stream)
 
-    assert inspect(item).pending
+            assert object_session(item) is session
+        finally:
+            stream.close()
 
 
-def test_delete_inst_without_flush_remains_pending(
+@pytest.mark.usefixtures("items")
+def test_bulk_update_rollback_restores_rows(session: Session) -> None:
+    Item.update({"name": "changed"}, Item.id == 1)
+
+    session.rollback()
+
+    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+
+
+@pytest.mark.usefixtures("items")
+def test_bulk_delete_rollback_restores_rows(session: Session) -> None:
+    Item.delete(Item.id == 1)
+
+    session.rollback()
+
+    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+
+
+def test_instance_delete_rollback_restores_row(
     session: Session,
     items: list[Item],
 ) -> None:
-    item = items[0]
+    items[0].delete_inst()
 
-    item.delete_inst(_flush=False)
+    session.rollback()
 
-    assert item in session.deleted
+    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+
+
+@pytest.mark.usefixtures("items")
+def test_yield_closes_result_after_partial_iteration(
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    stream = Item.yield_()
+    next(stream)
+
+    stream.close()
+
+    assert tracked_results[0].closed
+
+
+@pytest.mark.usefixtures("items")
+def test_yield_context_closes_after_break(
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    with Item.yield_() as items:
+        for _ in items:
+            break
+
+    assert tracked_results[0].closed
+
+
+@pytest.mark.usefixtures("items")
+def test_yield_context_propagates_exception(
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    def fail() -> None:
+        with Item.yield_() as items:
+            next(items)
+            msg = "failure"
+            raise ValueError(msg)
+
+    with pytest.raises(ValueError, match="failure"):
+        fail()
+
+    assert tracked_results[0].closed

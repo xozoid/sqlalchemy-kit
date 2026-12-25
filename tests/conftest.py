@@ -15,6 +15,8 @@ from tests.models import Base, Item
 
 if TYPE_CHECKING:
     from _pytest.fixtures import FixtureRequest
+    from sqlalchemy import Select
+    from sqlalchemy.engine import ScalarResult
 
 
 def pytest_make_parametrize_id(
@@ -72,12 +74,34 @@ def session() -> Iterator[Session]:
 
 @pytest.fixture
 def items(session: Session) -> list[Item]:
-    """Create two items in the bound session.
+    """Create and commit two items in the bound session.
 
     Returns:
         The created items.
     """
     items = [Item(id=1, name="a"), Item(id=2, name="b")]
     session.add_all(items)
-    session.flush()
+    session.commit()
     return items
+
+
+@pytest.fixture
+def tracked_results(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[ScalarResult[object]]:
+    """Capture scalar results produced by the bound session.
+
+    Returns:
+        The captured results.
+    """
+    results: list[ScalarResult[object]] = []
+    scalars = session.scalars
+
+    def track[T](statement: Select[T]) -> ScalarResult[T]:
+        result = scalars(statement)
+        results.append(cast("ScalarResult[object]", result))
+        return result
+
+    monkeypatch.setattr(session, "scalars", track)
+    return results

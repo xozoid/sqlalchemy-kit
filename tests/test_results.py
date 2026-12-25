@@ -6,17 +6,24 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.dialects import mssql
 
-from sqlalchemy_kit import any_, col0, count, first, to_dict, to_dict_tuple
+from sqlalchemy_kit import (
+    ResultStream,
+    any_,
+    col0,
+    count,
+    first,
+    to_dict,
+    to_dict_tuple,
+)
 from tests.models import Item
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
+    from sqlalchemy.engine import ScalarResult
     from sqlalchemy.orm import ORMExecuteState, Session
     from sqlalchemy.sql.elements import ClauseElement
 
     assert_type(to_dict(Session(), select(Item.id, Item.name)), dict[int, str])
-    assert_type(col0(Session(), select(Item.name)), Iterator[str])
+    assert_type(col0(Session(), select(Item.name)), ResultStream[str])
     assert_type(first(Session(), select(Item.name)), str | None)
     assert_type(any_(Session(), select(Item.name)), bool)
     assert_type(count(Session(), Item), int)
@@ -159,3 +166,61 @@ def test_any_compiles_for_sql_server(session: Session) -> None:
     any_(session, select(Item.id))
 
     assert "WHERE EXISTS" in statements[0].upper()
+
+
+@pytest.mark.usefixtures("items")
+def test_col0_closes_result_after_partial_iteration(
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    stream = col0(session, select(Item.name))
+    next(stream)
+
+    stream.close()
+
+    assert tracked_results[0].closed
+
+
+@pytest.mark.usefixtures("items")
+def test_col0_closes_result_after_exhaustion(
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    stream = col0(session, select(Item.name))
+
+    list(stream)
+
+    assert tracked_results[0].closed
+
+
+def test_col0_close_before_iteration_does_not_execute(
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    stream = col0(session, select(Item.name))
+
+    stream.close()
+
+    assert tracked_results == []
+
+
+@pytest.mark.usefixtures("items")
+def test_col0_context_closes_after_break(
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    with col0(session, select(Item.name)) as values:
+        for _ in values:
+            break
+
+    assert tracked_results[0].closed
+
+
+def test_col0_context_without_iteration_does_not_execute(
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> None:
+    with col0(session, select(Item.name)):
+        pass
+
+    assert tracked_results == []

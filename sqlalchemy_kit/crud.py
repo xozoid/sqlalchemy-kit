@@ -12,7 +12,7 @@ from sqlalchemy_kit import results
 from sqlalchemy_kit.session import SessionMixin
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Mapping
 
     from sqlalchemy import Select
     from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class CRUDMixin(SessionMixin):
     """Add query and persistence helpers to a mapped model hierarchy."""
 
-    __yield_per__: ClassVar[int] = 100
+    __yield_per__: ClassVar[int] = results.YIELD_PER
 
     @classmethod
     def where(cls, *criteria: ColumnElement[bool]) -> Select[Self]:
@@ -166,6 +166,8 @@ class CRUDMixin(SessionMixin):
     ) -> object:
         """Select expressions from the model, retaining its FROM clause.
 
+        Unrelated tables in expressions can introduce Cartesian products.
+
         Returns:
             A composable SQLAlchemy select statement.
         """
@@ -176,17 +178,25 @@ class CRUDMixin(SessionMixin):
         )
 
     @classmethod
-    def yield_(cls, *criteria: ColumnElement[bool]) -> Iterator[Self]:
-        """Iterate over matches in batches using the class batch size.
+    def yield_(cls, *criteria: ColumnElement[bool]) -> results.ResultStream[Self]:
+        """Stream matches using the currently bound session and class batch size.
+
+        Keep the session open and exhaust the stream, close it, or use it as a
+        context manager.
 
         Returns:
-            An iterator over matching objects.
+            A closeable iterator over matching objects.
         """
         return results.col0(
             cls.session(),
             cls.where(*criteria),
             yield_per=cls.__yield_per__,
         )
+
+    @classmethod
+    def all(cls, *criteria: ColumnElement[bool]) -> list[Self]:
+        """Return all matching objects as a list."""
+        return list(cls.session().scalars(cls.where(*criteria)).all())
 
     @classmethod
     def one(cls, *criteria: ColumnElement[bool]) -> Self:
@@ -218,16 +228,15 @@ class CRUDMixin(SessionMixin):
         return results.count(cls.session(), cls, *criteria)
 
     @classmethod
-    def create(cls, *, _flush: bool = True, **values: object) -> Self:
-        """Add a new instance, flushing by default without committing.
+    def create(cls, **values: object) -> Self:
+        """Add and flush a new instance without committing.
 
         Returns:
             The new instance.
         """
         instance = cls(**values)
         instance.save()
-        if _flush:
-            cls.session().flush()
+        cls.session().flush()
         return instance
 
     @classmethod
@@ -307,16 +316,15 @@ class CRUDMixin(SessionMixin):
         self.session().add(self)
 
     def refresh(self) -> None:
-        """Refresh a persistent object from the bound session."""
+        """Reload a persistent object, discarding unflushed attribute changes."""
         self._check_session()
         self.session().refresh(self)
 
-    def delete_inst(self, *, _flush: bool = True) -> None:
-        """Delete a persistent or detached object, flushing by default."""
+    def delete_inst(self) -> None:
+        """Delete and flush a persistent or detached object without committing."""
         self._check_session()
         self.session().delete(self)
-        if _flush:
-            self.session().flush()
+        self.session().flush()
 
     def expunge_inst(self) -> None:
         """Remove an object from the bound session."""
