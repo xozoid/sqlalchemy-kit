@@ -12,7 +12,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
 ]
-dependencies = []
+dependencies = ["sqlalchemy>=2.0,<3"]
 description = "A lightweight, type-safe SQLAlchemy toolkit."
 dynamic = ["version"]
 keywords = ["sqlalchemy", "typing"]
