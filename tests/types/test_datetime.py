@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import BigInteger, literal, type_coerce
+from sqlalchemy import BigInteger, literal, type_coerce, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
@@ -273,3 +273,33 @@ def test_datetime_normalizes_on_newly_configured_mapper() -> None:
     event = LateEvent(value=dt.datetime(2024, 1, 1, 0, 0, 1, 123456, tzinfo=dt.UTC))
 
     assert event.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)
+
+
+@pytest.mark.usefixtures("session")
+@pytest.mark.parametrize("path", ["assignment", "crud", "native"])
+def test_datetime_update_paths(path: str) -> None:
+    item = Event.create(value=dt.datetime(2020, 1, 1, tzinfo=dt.UTC))
+    value = dt.datetime(
+        2024,
+        1,
+        1,
+        2,
+        0,
+        1,
+        123456,
+        tzinfo=dt.timezone(dt.timedelta(hours=2)),
+    )
+    if path == "assignment":
+        item.value = value
+        Event.session().flush()
+    elif path == "crud":
+        Event.update({"value": value}, Event.id == item.id)
+    else:
+        Event.session().execute(
+            update(Event).where(Event.id == item.id).values(value=value),
+        )
+    assert item.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)
+    assert item.value is not None
+    assert item.value.tzinfo is dt.UTC
+    Event.session().expunge_all()
+    assert Event.one().value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)

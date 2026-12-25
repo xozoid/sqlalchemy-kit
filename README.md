@@ -200,10 +200,18 @@ limit of one. `any_(session, statement)` checks whether a statement has rows.
 - `Decimal()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
   select another positive number of places. Mapped attributes are truncated toward zero
   on assignment. The database or driver rejects overflow.
-- `SQLEnum(MyIntEnum)` stores integer enum values in an `INTEGER` column and raises
-  `ValueError` when a stored value isn't a member. Enum parsing policy belongs to the
-  application. `SQLEnum.map(MyIntEnum, OtherIntEnum)` builds a SQLAlchemy type
-  annotation map. These integer layouts match the existing application types.
+- `SQLEnum(MyIntEnum)` stores enum values in an `INTEGER` column, preserving the
+  existing integer layout. `SQLEnum(MyStrEnum)` stores strings in a `VARCHAR` column.
+  Binding requires a member of the configured enum; unknown stored values raise
+  `ValueError`. Parsing external input belongs to the application. `SQLEnum.map()`
+  accepts both enum families, including mixed annotation maps.
+
+Mapper configuration listeners attach to mapped `Decimal` and `UTCDateTime` columns
+across declarative bases. They normalize assignments so reads before a flush match
+stored values. ORM bulk updates bypass assignment events, so a session listener expires
+clean normalized attributes on loaded instances after synchronized ORM updates; the next
+read reloads their stored values. Core-only updates and updates with
+`synchronize_session=False` follow SQLAlchemy's normal synchronization rules.
 
 Use the type annotation maps on a declarative base to apply these defaults without
 specifying a column type on every model field:

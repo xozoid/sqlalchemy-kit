@@ -47,20 +47,39 @@ class UTCDateTime(TypeDecorator[dt.datetime]):
 
         Returns:
             Unix seconds or microseconds, or None.
-
-        Raises:
-            ValueError: If the datetime is naive.
         """
         if value is None:
             return None
-        if value.utcoffset() is None:
-            msg = "UTCDateTime requires an aware datetime"
-            raise ValueError(msg)
-        utc_value = value.astimezone(dt.UTC)
+        value = self.normalize(value)
+        utc_value = value
         seconds = int(utc_value.replace(microsecond=0).timestamp())
         if self.microseconds:
             return seconds * MICROSECONDS_PER_SECOND + utc_value.microsecond
         return seconds
+
+    def normalize(self, value: dt.datetime) -> dt.datetime:
+        """Normalize an aware value for attribute and database storage.
+
+        Returns:
+            A UTC datetime at the configured precision.
+
+        Raises:
+            ValueError: If the datetime is naive.
+        """
+        if value.utcoffset() is None:
+            msg = "UTCDateTime requires an aware datetime"
+            raise ValueError(msg)
+        value = value.astimezone(dt.UTC)
+        return dt.datetime(
+            value.year,
+            value.month,
+            value.day,
+            value.hour,
+            value.minute,
+            value.second,
+            value.microsecond if self.microseconds else 0,
+            tzinfo=dt.UTC,
+        )
 
     @override
     def process_result_value(
@@ -93,20 +112,7 @@ def _normalize_assignment(
 ) -> object:
     if not isinstance(value, dt.datetime):
         return value
-    if value.utcoffset() is None:
-        msg = "UTCDateTime requires an aware datetime"
-        raise ValueError(msg)
-    value = value.astimezone(dt.UTC)
-    return dt.datetime(
-        value.year,
-        value.month,
-        value.day,
-        value.hour,
-        value.minute,
-        value.second,
-        value.microsecond if datetime_type.microseconds else 0,
-        tzinfo=dt.UTC,
-    )
+    return datetime_type.normalize(value)
 
 
 @event.listens_for(Mapper, "mapper_configured")

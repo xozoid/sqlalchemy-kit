@@ -4,7 +4,7 @@ from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Annotated
 
 import pytest
-from sqlalchemy import BigInteger, literal, type_coerce
+from sqlalchemy import BigInteger, literal, type_coerce, update
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -249,3 +249,27 @@ def test_decimal_truncates_independently_of_decimal_context(
     assert instance.value == expected
     assert stored == (-1234567 if sign else 1234567)
     assert restored == expected
+
+
+@pytest.mark.usefixtures("session")
+@pytest.mark.parametrize("path", ["assignment", "crud", "native"])
+def test_decimal_update_paths(path: str) -> None:
+    item = Amount3.create(value=Decimal(1))
+    value = Decimal("-2.3459")
+    if path == "assignment":
+        item.value = value
+        Amount3.session().flush()
+    elif path == "crud":
+        Amount3.update({"value": value}, Amount3.id == item.id)
+    else:
+        Amount3.session().execute(
+            update(Amount3).where(Amount3.id == item.id).values(value=value),
+        )
+    assert item.value == Decimal("-2.345")
+    Amount3.session().expunge_all()
+    assert Amount3.one().value == Decimal("-2.345")
+
+
+def test_decimal_rejects_nonfinite_value() -> None:
+    with pytest.raises(ValueError, match="NaN"):
+        Amount3(value=Decimal("NaN"))
