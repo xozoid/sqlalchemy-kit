@@ -6,7 +6,7 @@ from threading import Barrier
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import create_engine, insert, select
+from sqlalchemy import create_engine, event, insert, select
 from sqlalchemy.exc import OperationalError, UnboundExecutionError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -186,6 +186,41 @@ def test_new_session_closes_created_session(provider: SessionProvider) -> None:
         pass
 
     assert session.closed
+
+
+def test_new_session_bound_during_commit(provider: SessionProvider) -> None:
+    session = Session()
+    observed: list[Session] = []
+
+    def record(_: Session) -> None:
+        observed.append(provider.session())
+
+    event.listen(session, "before_commit", record)
+
+    with _bound_session(provider), provider.new_session(lambda: session):
+        pass
+
+    assert observed == [session]
+
+
+def test_new_session_bound_during_rollback(provider: SessionProvider) -> None:
+    session = Session()
+    observed: list[Session] = []
+
+    def record(_: Session) -> None:
+        observed.append(provider.session())
+
+    event.listen(session, "after_rollback", record)
+    msg = "failure"
+
+    with (
+        _bound_session(provider),
+        pytest.raises(ValueError, match="failure"),
+        provider.new_session(lambda: session),
+    ):
+        raise ValueError(msg)
+
+    assert observed == [session]
 
 
 def test_new_session_commits_on_success(

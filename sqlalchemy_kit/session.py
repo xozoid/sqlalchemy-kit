@@ -46,7 +46,7 @@ class SessionProvider:
         Yields:
             The newly created session.
         """
-        with factory() as session, session.begin(), self.set_session(session):
+        with factory() as session, self.set_session(session), session.begin():
             yield session
 
     def session(self) -> Session:
