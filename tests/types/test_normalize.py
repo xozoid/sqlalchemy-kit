@@ -10,8 +10,7 @@ from sqlalchemy import inspect, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from sqlalchemy_kit.types import Fixed, NormalizeOnRead, UTCDateTime
-from tests.types.test_datetime import Event
-from tests.types.test_fixed import Amount3
+from tests.types.models import Amount3, Event
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -11,21 +11,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import Fixed
 from tests.models import Base
+from tests.types.models import Amount3
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
 
-Decimal3 = Annotated[Decimal, mapped_column(Fixed(precision=3))]
 Decimal6 = Annotated[Decimal, mapped_column(Fixed(precision=6))]
 Decimal9 = Annotated[Decimal, mapped_column(Fixed(precision=9))]
 DecimalCustom = Annotated[Decimal, mapped_column(Fixed(precision=2))]
-
-
-class Amount3(Base):
-    __tablename__ = "sqlalchemy_kit_test_amount3"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    value: Mapped[Decimal3 | None]
 
 
 class Amount6(Base):

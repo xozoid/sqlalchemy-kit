@@ -12,15 +12,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import UTCDateTime
 from tests.models import Base
+from tests.types.models import Event
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
-
-
-class Event(Base):
-    __tablename__ = "sqlalchemy_kit_test_events"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    value: Mapped[dt.datetime | None]
 
 
 class MicrosecondEvent(Base):
