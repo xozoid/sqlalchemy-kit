@@ -236,6 +236,43 @@ automatically. No CSV-list type is provided: the reviewed application models don
 establish a compatibility need or an unambiguous encoding for empty lists and empty
 strings.
 
+### Fixed-point SQL expressions
+
+`Fixed(3)` stores `2.400` as `2400`. SQL operates on the stored integers. Columns with
+different precisions can't be compared or added directly. A `Decimal` scalar in a
+comparison or arithmetic expression normally binds at the column's precision. An
+ordinary Python `int` may fail to bind because `Fixed` expects a `Decimal`. Use
+`Decimal("1.2")` for a fixed-point amount or an explicitly typed SQL literal for an
+unscaled integer multiplier.
+
+SQLAlchemy may infer an integer result for arithmetic even when the operands are
+fixed-point. Use `type_coerce` to specify the result type when the expression has the
+original scale. The following examples assume `Trade.amount` uses `Fixed(3)`.
+
+```python
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, Numeric, func, literal, type_coerce
+from sqlalchemy_kit.types import Fixed
+
+adjusted = type_coerce(Trade.amount + Decimal("1.2"), Fixed(3))
+doubled = type_coerce(Trade.amount * literal(2, type_=BigInteger()), Fixed(3))
+total = func.sum(Trade.amount)  # SQLAlchemy retains the Fixed type.
+average_scaled = func.avg(Trade.amount, type_=Numeric())
+```
+
+Multiplying two fixed-point values produces a value with twice the scale. Dividing two
+fixed-point values produces an unscaled ratio. SQL division and rounding vary by
+database. `avg` also returns a scaled value and may contain fractional stored units.
+Divide `average_scaled` by `Decimal(1000)` in Python after fetching it, handling `None`
+for an empty result. The default `avg` result type depends on the driver, so specify
+`Numeric()` when a decimal result is needed. Avoid coercing a fractional scaled average
+directly to `Fixed`.
+
+For general multiplication, division, mixed precisions, or exact rounding rules, fetch
+the values and calculate with `Decimal` in Python. Explicit SQL expressions must account
+for scale, integer overflow, and the database's numeric behavior.
+
 Database-backed tests run against SQLite and PostgreSQL. `pytest-postgresql` starts a
 local PostgreSQL server for the tests and requires PostgreSQL server binaries, including
 `pg_ctl` and `initdb`, on the development machine. Run them with

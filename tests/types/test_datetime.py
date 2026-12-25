@@ -6,8 +6,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import BigInteger, literal, type_coerce, update
+from sqlalchemy import event as sa_event
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm.base import NO_VALUE
 
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import UTCDateTime
@@ -15,13 +17,116 @@ from tests.models import Base
 from tests.types.models import Event
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Engine
+    from collections.abc import Iterator
+
+    from sqlalchemy.engine import Connection, Engine
 
 
 class MicrosecondEvent(Base):
     __tablename__ = "sqlalchemy_kit_test_microsecond_events"
     id: Mapped[int] = mapped_column(primary_key=True)
     value: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(microseconds=True))
+
+
+@pytest.fixture
+def datetime_updates(engine: Engine) -> Iterator[list[str]]:
+    """Capture UPDATE statements on the selected database.
+
+    Yields:
+        The statements issued during the test.
+    """
+    statements: list[str] = []
+
+    def record(
+        _connection: Connection,
+        _cursor: object,
+        statement: str,
+        *_args: object,
+    ) -> None:
+        if statement.lstrip().upper().startswith("UPDATE "):
+            statements.append(statement)
+
+    sa_event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.usefixtures("session")
+def test_datetime_update_distinguishes_dst_folds(datetime_updates: list[str]) -> None:
+    zone = ZoneInfo("America/New_York")
+    first = dt.datetime(2024, 11, 3, 1, 30, tzinfo=zone, fold=0)
+    second = first.replace(fold=1)
+    event = Event.create(value=first)
+
+    event.value = second
+    Event.session().flush()
+    assert len(datetime_updates) == 1
+    Event.session().expunge_all()
+
+    assert Event.one().value == second.astimezone(dt.UTC)
+
+
+@pytest.mark.usefixtures("session")
+def test_datetime_update_same_instant_skips_update(datetime_updates: list[str]) -> None:
+    first = dt.datetime(2024, 11, 3, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    event = Event.create(value=first)
+
+    event.value = first.astimezone(dt.UTC)
+    Event.session().flush()
+
+    assert not datetime_updates
+
+
+@pytest.mark.usefixtures("session")
+def test_datetime_update_below_precision_skips_update(
+    datetime_updates: list[str],
+) -> None:
+    first = dt.datetime(2024, 1, 1, microsecond=1, tzinfo=dt.UTC)
+    event = Event.create(value=first)
+
+    event.value = first.replace(microsecond=2)
+    Event.session().flush()
+
+    assert not datetime_updates
+
+
+@pytest.mark.usefixtures("session")
+def test_datetime_update_unloaded_to_none_writes_null(
+    datetime_updates: list[str],
+) -> None:
+    event = Event.create(value=dt.datetime(2024, 1, 1, tzinfo=dt.UTC))
+    Event.session().expire(event, ["value"])
+
+    event.value = None
+    Event.session().flush()
+    Event.session().expunge_all()
+
+    assert len(datetime_updates) == 1
+    assert Event.one().value is None
+
+
+def test_datetime_compare_handles_unloaded_values() -> None:
+    column_type = UTCDateTime()
+    value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+
+    assert not column_type.compare_values(None, NO_VALUE)
+    assert not column_type.compare_values(NO_VALUE, None)
+    assert not column_type.compare_values(value, NO_VALUE)
+
+
+@pytest.mark.parametrize("microseconds", [False, True])
+def test_datetime_compare_uses_storage_precision(microseconds: bool) -> None:
+    column_type = UTCDateTime(microseconds=microseconds)
+    first = dt.datetime(2024, 1, 1, microsecond=1, tzinfo=dt.UTC)
+    second = first.replace(microsecond=2)
+    offset = first.astimezone(dt.timezone(dt.timedelta(hours=2)))
+
+    assert column_type.compare_values(first, second) is not microseconds
+    assert column_type.compare_values(first, offset)
+    assert not column_type.compare_values(first, first.replace(tzinfo=None))
+    assert column_type.compare_values(None, None)
 
 
 @pytest.mark.parametrize("fold", [0, 1])

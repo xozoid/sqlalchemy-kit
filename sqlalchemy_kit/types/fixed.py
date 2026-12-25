@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal as PyDecimal
+from decimal import Decimal
 from typing import TYPE_CHECKING, cast, override
 
 from sqlalchemy import BigInteger
@@ -14,19 +14,19 @@ if TYPE_CHECKING:
 DEFAULT_PRECISION = 6
 
 
-def _scale_and_truncate(value: PyDecimal, precision: int) -> int:
+def _scale_and_truncate(value: Decimal, precision: int) -> int:
     if not value.is_finite():
         return int(value)
     sign, digits, exponent = value.as_tuple()
-    return int(PyDecimal((sign, digits, cast("int", exponent) + precision)))
+    return int(Decimal((sign, digits, cast("int", exponent) + precision)))
 
 
-def _from_scaled(value: int, precision: int) -> PyDecimal:
-    sign, digits, _exponent = PyDecimal(value).as_tuple()
-    return PyDecimal((sign, digits, -precision))
+def _from_scaled(value: int, precision: int) -> Decimal:
+    sign, digits, _exponent = Decimal(value).as_tuple()
+    return Decimal((sign, digits, -precision))
 
 
-class Fixed(TypeDecorator[PyDecimal]):
+class Fixed(TypeDecorator[Decimal]):
     """Store fixed-point decimals as scaled integers with configurable precision."""
 
     impl = BigInteger
@@ -46,18 +46,18 @@ class Fixed(TypeDecorator[PyDecimal]):
         super().__init__()
 
     @staticmethod
-    def map(*, precision: int = DEFAULT_PRECISION) -> dict[type[PyDecimal], Fixed]:
+    def map(*, precision: int = DEFAULT_PRECISION) -> dict[type[Decimal], Fixed]:
         """Build an annotation map for Python decimals.
 
         Returns:
             A mapping to the configured fixed-point type.
         """
-        return {PyDecimal: Fixed(precision=precision)}
+        return {Decimal: Fixed(precision=precision)}
 
     @override
     def process_bind_param(
         self,
-        value: PyDecimal | None,
+        value: Decimal | None,
         dialect: Dialect,
     ) -> int | None:
         """Scale and truncate a value toward zero.
@@ -67,7 +67,7 @@ class Fixed(TypeDecorator[PyDecimal]):
         """
         return None if value is None else _scale_and_truncate(value, self.precision)
 
-    def normalize(self, value: PyDecimal) -> PyDecimal:
+    def normalize(self, value: Decimal) -> Decimal:
         """Return the value at the configured precision.
 
         Returns:
@@ -80,7 +80,7 @@ class Fixed(TypeDecorator[PyDecimal]):
         self,
         value: int | None,
         dialect: Dialect,
-    ) -> PyDecimal | None:
+    ) -> Decimal | None:
         """Convert a scaled integer back to a decimal.
 
         Returns:

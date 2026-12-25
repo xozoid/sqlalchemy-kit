@@ -80,6 +80,15 @@ class UTCDateTime(TypeDecorator[dt.datetime]):
         )
 
     @override
+    def compare_values(self, x: object, y: object) -> bool:
+        if isinstance(x, dt.datetime) and isinstance(y, dt.datetime):
+            # NOTE: Naive values must reach the bind processor for validation.
+            if x.utcoffset() is None or y.utcoffset() is None:
+                return False
+            return self.normalize(x) == self.normalize(y)
+        return super().compare_values(x, y)
+
+    @override
     def process_result_value(
         self,
         value: int | None,
