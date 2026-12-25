@@ -161,3 +161,46 @@ rejects duplicate keys.
 a statement without an existing limit or fetch clause: `first()` replaces either with a
 limit of one. `any_(session, statement)` checks whether a statement has rows.
 `count(session, Model, *criteria)` counts matching model rows with a direct aggregate.
+
+## Column types
+
+`sqlalchemy_kit.types` provides independent SQLAlchemy types:
+
+- `UTCDateTime()` rejects naive input, normalizes mapped values to UTC, and truncates
+  fractional seconds on assignment. It stores integer Unix seconds in a `BIGINT`.
+  `UTCDateTime(microseconds=True)` preserves microseconds and stores integer Unix
+  microseconds instead. Existing columns need migration if their units differ.
+- `Decimal()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
+  select another positive number of places. Mapped attributes are truncated toward zero
+  on assignment. The database or driver rejects overflow.
+- `SQLEnum(MyIntEnum)` stores integer enum values in an `INTEGER` column and raises
+  `ValueError` when a stored value isn't a member. Enum parsing policy belongs to the
+  application. `SQLEnum.map(MyIntEnum, OtherIntEnum)` builds a SQLAlchemy type
+  annotation map. These integer layouts match the existing application types.
+
+Use the type annotation maps on a declarative base to apply these defaults without
+specifying a column type on every model field:
+
+```python
+class Base(DeclarativeBase):
+    type_annotation_map = {
+        **Decimal.map(),
+        **SQLEnum.map(Status),
+        **UTCDateTime.map(),
+    }
+```
+
+Pass `precision` to `Decimal.map()` or `microseconds=True` to `UTCDateTime.map()` to
+change the defaults for that base. Use `Annotated` or an explicit mapped column for
+fields that need a different configuration.
+
+For new structured data, use SQLAlchemy's native `JSON` type; `MutableList` and
+`MutableDict` can track top-level in-place changes, but not nested changes
+automatically. No CSV-list type is provided: the reviewed application models don't
+establish a compatibility need or an unambiguous encoding for empty lists and empty
+strings.
+
+To run the PostgreSQL integration test, install a compatible SQLAlchemy PostgreSQL DBAPI
+driver and set `SQLALCHEMY_KIT_POSTGRESQL_URL` to a test database URL, then run
+`uv run --no-sync pytest tests/types`. The tests create tables in a transaction that's
+rolled back.
