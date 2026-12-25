@@ -206,6 +206,11 @@ limit of one. `any_(session, statement)` checks whether a statement has rows.
   `ValueError`. Parsing external input belongs to the application. `SQLEnum.map()`
   accepts both enum families, including mixed annotation maps.
 
+If SQLite support isn't needed, prefer SQLAlchemy's `Numeric` for fixed-point decimal
+columns. When using `Numeric` across dialects, check each database's normalization and
+rounding rules: they may differ from each other and from `Fixed`'s truncation toward
+zero.
+
 Mapped `Fixed` and `UTCDateTime` columns require `NormalizeOnRead` on the model or its
 declarative base. Reads normalize values to their stored precision without changing
 SQLAlchemy's raw attribute state or issuing a reload. Normalized values are cached per
