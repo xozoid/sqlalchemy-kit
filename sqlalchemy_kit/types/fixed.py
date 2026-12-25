@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, NamedTuple, cast, override
 
-from sqlalchemy import BigInteger
+from sqlalchemy import BigInteger, literal, type_coerce
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.types import TypeDecorator
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
+    from sqlalchemy.sql import SQLColumnExpression
+    from sqlalchemy.sql.elements import ColumnElement
 
 DEFAULT_PRECISION = 6
 
@@ -87,3 +90,74 @@ class Fixed(TypeDecorator[Decimal]):
             The decimal value, or None.
         """
         return None if value is None else _from_scaled(value, self.precision)
+
+
+class _FixedOperands(NamedTuple):
+    """Prepared operands for fixed-point SQL arithmetic."""
+
+    left_type: Fixed
+    right_value: ColumnElement[int]
+    factor: int
+
+
+def fixed_multiply(
+    left: SQLColumnExpression[Decimal | None],
+    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+) -> ColumnElement[Decimal | None]:
+    """Multiply fixed-point expressions, retaining the left operand's precision.
+
+    Returns:
+        A fixed-point expression truncated toward zero.
+    """
+    operands = _fixed_operands(left, right)
+    product = sql_cast(left, BigInteger()) * operands.right_value
+    if operands.factor == 1:
+        return type_coerce(product, operands.left_type)
+    # Integer division avoids SQLAlchemy's true-division conversion to numeric.
+    scaled = product.op("/")(literal(operands.factor, BigInteger()))
+    return type_coerce(scaled, operands.left_type)
+
+
+def fixed_divide(
+    left: SQLColumnExpression[Decimal | None],
+    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+) -> ColumnElement[Decimal | None]:
+    """Divide fixed-point expressions, retaining the left operand's precision.
+
+    Returns:
+        A fixed-point expression truncated toward zero.
+    """
+    operands = _fixed_operands(left, right)
+    numerator = sql_cast(left, BigInteger())
+    if operands.factor != 1:
+        numerator *= literal(operands.factor, BigInteger())
+    scaled = numerator.op("/")(operands.right_value)
+    return type_coerce(scaled, operands.left_type)
+
+
+def _fixed_operands(
+    left: SQLColumnExpression[Decimal | None],
+    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+) -> _FixedOperands:
+    left_type = sql_cast(left, BigInteger()).clause.type
+    if not isinstance(left_type, Fixed):
+        msg = "both operands must have Fixed types"
+        raise TypeError(msg)
+    if not isinstance(right, (int, Decimal, str)):
+        right_value = sql_cast(right, BigInteger())
+        right_type = right_value.clause.type
+        if not isinstance(right_type, Fixed):
+            msg = "both operands must have Fixed types"
+            raise TypeError(msg)
+        return _FixedOperands(left_type, right_value, right_type.factor)
+
+    value = Decimal(right)
+    if not value.is_finite():
+        msg = "scalar must be finite"
+        raise ValueError(msg)
+    if value == int(value):
+        return _FixedOperands(left_type, literal(int(value), BigInteger()), 1)
+    exponent = cast("int", value.as_tuple().exponent)
+    right_type = Fixed(max(1, -exponent))
+    right_value = sql_cast(literal(value, right_type), BigInteger())
+    return _FixedOperands(left_type, right_value, right_type.factor)

@@ -274,9 +274,28 @@ for an empty result. The default `avg` result type depends on the driver, so spe
 `Numeric()` when a decimal result is needed. Avoid coercing a fractional scaled average
 directly to `Fixed`.
 
-For general multiplication, division, mixed precisions, or exact rounding rules, fetch
-the values and calculate with `Decimal` in Python. Explicit SQL expressions must account
-for scale, integer overflow, and the database's numeric behavior.
+For exact rounding rules beyond truncation toward zero, fetch the values and calculate
+with `Decimal` in Python. Explicit SQL expressions must account for scale, integer
+overflow, and the database's numeric behavior.
+
+For a prototype of SQL arithmetic on SQLite and PostgreSQL,
+`fixed_multiply(left, right)` and `fixed_divide(left, right)` accept a `Fixed`
+expression on the left and a `Fixed` expression, integer, `Decimal`, or decimal string
+on the right. Expressions can have different precisions. They return a `Fixed`
+expression at the precision of the left operand, truncating toward zero. Scalar values
+retain their full precision. The intermediate integer multiplication must fit in a
+signed 64-bit integer; SQLite may otherwise use floating point and lose precision, while
+PostgreSQL raises an overflow error. Division by zero follows the database behavior
+(SQLite returns NULL; PostgreSQL raises an error). These helpers don't change the
+behavior of the `*` and `/` operators.
+
+```python
+from sqlalchemy_kit.types import fixed_divide, fixed_multiply
+
+rate = "1.25"
+adjusted = fixed_multiply(Trade.amount, rate)
+ratio = fixed_divide(Trade.amount, rate)
+```
 
 Database-backed tests run against SQLite and PostgreSQL. `pytest-postgresql` starts a
 local PostgreSQL server for the tests and requires PostgreSQL server binaries, including

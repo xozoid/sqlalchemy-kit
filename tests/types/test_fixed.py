@@ -19,7 +19,7 @@ from sqlalchemy.exc import DataError, StatementError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
-from sqlalchemy_kit.types import Fixed
+from sqlalchemy_kit.types import Fixed, fixed_divide, fixed_multiply
 from tests.models import Base
 from tests.types.models import Amount3
 
@@ -359,3 +359,96 @@ def test_fixed_sql_average_numeric_returns_scaled_value(connection: Connection) 
     result = connection.scalar(select(func.avg(values.c.value, type_=Numeric())))
 
     assert result == Decimal("2400.5")
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [("2.345", "1.23", "2.884"), ("-2.345", "1.23", "-2.884")],
+)
+def test_fixed_multiply(
+    connection: Connection,
+    left: str,
+    right: str,
+    expected: str,
+) -> None:
+    a = literal(Decimal(left), Fixed(3))
+    b = literal(Decimal(right), Fixed(2))
+
+    result = connection.scalar(select(fixed_multiply(a, b)))
+
+    assert result == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [("1.000", "3.00", "0.333"), ("-1.000", "3.00", "-0.333")],
+)
+def test_fixed_divide(
+    connection: Connection,
+    left: str,
+    right: str,
+    expected: str,
+) -> None:
+    a = literal(Decimal(left), Fixed(3))
+    b = literal(Decimal(right), Fixed(2))
+
+    result = connection.scalar(select(fixed_divide(a, b)))
+
+    assert result == Decimal(expected)
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+def test_fixed_arithmetic_rejects_non_fixed_operands(operation: object) -> None:
+    assert callable(operation)
+    with pytest.raises(TypeError, match="both operands must have Fixed types"):
+        operation(literal(Decimal(1), Fixed(3)), literal(1))
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+def test_fixed_arithmetic_rejects_nonfinite_scalar(operation: object) -> None:
+    assert callable(operation)
+    with pytest.raises(ValueError, match="scalar must be finite"):
+        operation(literal(Decimal(1), Fixed(3)), "NaN")
+
+
+@pytest.mark.usefixtures("session")
+def test_fixed_multiply_mapped_column() -> None:
+    Amount3.create(value=Decimal("2.400"))
+
+    result = Amount3.session().scalar(
+        select(fixed_multiply(Amount3.value, literal(Decimal("1.25"), Fixed(2)))),
+    )
+
+    assert result == Decimal("3.000")
+
+
+@pytest.mark.parametrize(
+    ("right", "expected"),
+    [(2, "4.690"), (Decimal("1.2345"), "2.894"), ("-1.25", "-2.931")],
+)
+def test_fixed_multiply_scalar(
+    connection: Connection,
+    right: int | Decimal | str,
+    expected: str,
+) -> None:
+    value = literal(Decimal("2.345"), Fixed(3))
+
+    result = connection.scalar(select(fixed_multiply(value, right)))
+
+    assert result == Decimal(expected)
+
+
+@pytest.mark.parametrize(
+    ("right", "expected"),
+    [(2, "1.172"), (Decimal("0.25"), "9.380"), ("-1.5", "-1.563")],
+)
+def test_fixed_divide_scalar(
+    connection: Connection,
+    right: int | Decimal | str,
+    expected: str,
+) -> None:
+    value = literal(Decimal("2.345"), Fixed(3))
+
+    result = connection.scalar(select(fixed_divide(value, right)))
+
+    assert result == Decimal(expected)
