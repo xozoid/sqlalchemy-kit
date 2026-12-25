@@ -6,16 +6,16 @@ from threading import Barrier
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import create_engine, event, insert, select
+from sqlalchemy import event, insert, select
 from sqlalchemy.exc import OperationalError, UnboundExecutionError
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Session
 
 from sqlalchemy_kit import SessionMixin, SessionProvider
+from tests.models import Base as SharedBase
+from tests.models import Item
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from contextlib import AbstractContextManager
-    from pathlib import Path
 
     from sqlalchemy import Engine
 
@@ -26,12 +26,6 @@ class Base(SessionMixin, DeclarativeBase):
 
 class Model(Base):
     __abstract__ = True
-
-
-class Item(Base):
-    __tablename__ = "item"
-
-    value: Mapped[int] = mapped_column(primary_key=True)
 
 
 class TrackedSession(Session):
@@ -56,17 +50,6 @@ def _bound_session(
 @pytest.fixture
 def provider() -> SessionProvider:
     return SessionProvider()
-
-
-@pytest.fixture
-def engine(tmp_path: Path) -> Iterator[Engine]:
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"timeout": 0},
-    )
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
 
 
 @pytest.mark.parametrize("owner", [Base, Model, OtherBase])
@@ -223,26 +206,29 @@ def test_new_session_bound_during_rollback(provider: SessionProvider) -> None:
     assert observed == [session]
 
 
+@pytest.mark.usefixtures("session")
 def test_new_session_commits_on_success(
     engine: Engine,
     provider: SessionProvider,
 ) -> None:
-    with _bound_session(provider, engine) as session:
-        session.execute(insert(Item).values(value=1))
+    with _bound_session(provider, engine) as new_session:
+        new_session.execute(insert(Item).values(id=1, name="a"))
 
     with Session(engine) as verify:
-        result = verify.execute(select(Item.value)).scalars().all()
+        result = verify.execute(select(Item.id)).scalars().all()
 
     assert result == [1]
 
 
+@pytest.mark.usefixtures("session")
 def test_new_session_rolls_back_on_exception(
     engine: Engine,
     provider: SessionProvider,
 ) -> None:
+
     def fail() -> None:
-        with _bound_session(provider, engine) as session:
-            session.execute(insert(Item).values(value=1))
+        with _bound_session(provider, engine) as new_session:
+            new_session.execute(insert(Item).values(id=1, name="a"))
             msg = "failure"
             raise ValueError(msg)
 
@@ -250,11 +236,12 @@ def test_new_session_rolls_back_on_exception(
         fail()
 
     with Session(engine) as verify:
-        result = verify.execute(select(Item.value)).scalars().all()
+        result = verify.execute(select(Item.id)).scalars().all()
 
     assert result == []
 
 
+@pytest.mark.usefixtures("session")
 def test_independent_commit_survives_outer_rollback(
     engine: Engine,
     provider: SessionProvider,
@@ -262,41 +249,60 @@ def test_independent_commit_survives_outer_rollback(
     with Session(engine) as outer:
         outer.begin()
         with _bound_session(provider, engine) as inner:
-            inner.execute(insert(Item).values(value=1))
-        outer.execute(insert(Item).values(value=2))
+            inner.execute(insert(Item).values(id=1, name="a"))
+        outer.execute(insert(Item).values(id=2, name="b"))
 
         outer.rollback()
 
-        result = outer.execute(select(Item.value)).scalars().all()
+        result = outer.execute(select(Item.id)).scalars().all()
 
     assert result == [1]
 
 
+@pytest.mark.usefixtures("session")
 def test_savepoint_release_does_not_survive_outer_rollback(
     engine: Engine,
     provider: SessionProvider,
 ) -> None:
-    with _bound_session(provider, engine) as session:
-        session.execute(insert(Item).values(value=1))
-        with session.begin_nested():
-            session.execute(insert(Item).values(value=2))
+    with _bound_session(provider, engine) as new_session:
+        new_session.execute(insert(Item).values(id=1, name="a"))
+        with new_session.begin_nested():
+            new_session.execute(insert(Item).values(id=2, name="b"))
 
-        session.rollback()
+        new_session.rollback()
 
     with Session(engine) as verify:
-        result = verify.execute(select(Item.value)).scalars().all()
+        result = verify.execute(select(Item.id)).scalars().all()
     assert result == []
 
 
 def test_independent_sqlite_writer_raises_when_locked(
-    engine: Engine,
+    engine_sqlite: Engine,
     provider: SessionProvider,
 ) -> None:
+    SharedBase.metadata.create_all(engine_sqlite)
     with (
-        _bound_session(provider, engine) as outer,
-        Session(engine) as inner,
+        _bound_session(provider, engine_sqlite) as outer,
+        Session(engine_sqlite) as inner,
     ):
-        outer.execute(insert(Item).values(value=1))
+        outer.execute(insert(Item).values(id=1, name="a"))
 
         with pytest.raises(OperationalError, match="locked"):
-            inner.execute(insert(Item).values(value=2))
+            inner.execute(insert(Item).values(id=2, name="b"))
+
+
+def test_independent_postgresql_writers_can_commit_separately(
+    engine_postgres: Engine,
+    provider: SessionProvider,
+) -> None:
+    SharedBase.metadata.create_all(engine_postgres)
+    with _bound_session(provider, engine_postgres) as outer:
+        outer.execute(insert(Item).values(id=1, name="a"))
+        with _bound_session(provider, engine_postgres) as inner:
+            inner.execute(insert(Item).values(id=2, name="b"))
+        outer.rollback()
+
+    with Session(engine_postgres) as verify:
+        result = verify.scalars(select(Item.id)).all()
+
+    assert result == [2]

@@ -2,7 +2,8 @@
 
 ## Environment and dependencies
 
-Install Git, Python 3.12 or later, `uv`, Node.js 24 or later with npm, and Vale. Run
+Install Git, Python 3.12 or later, `uv`, Node.js 24 or later with npm, Vale, and
+PostgreSQL server binaries (`pg_ctl` and `initdb`) for the database tests. Run
 `tools/env.sh` from any directory in the repository to sync the locked Python
 dependencies, install `prek` Git hooks, fetch Vale styles, run `npm ci`, and create
 `.env` and `.env.leave` if they aren't present. The script installs Vale when needed

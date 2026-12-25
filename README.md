@@ -99,6 +99,33 @@ matching the configured name and a GitHub environment named `pypi`.
 [pypi-badge]: https://img.shields.io/pypi/v/sqlalchemy-kit.svg
 [pypi-url]: https://pypi.org/project/sqlalchemy-kit/
 
+## Engine configuration
+
+Call `configure_utc_timezone(engine)` before using an engine to set PostgreSQL
+connections to UTC when they're created. The helper can be called repeatedly and does
+nothing for other database dialects. If application code changes a connection's session
+timezone later, that setting persists across pool checkouts.
+
+```python
+from sqlalchemy import create_engine
+from sqlalchemy_kit import (
+    configure_all,
+    configure_sqlite_foreign_keys,
+    configure_utc_timezone,
+)
+
+engine = create_engine(database_url)
+configure_utc_timezone(engine)
+configure_sqlite_foreign_keys(engine)
+
+# Or configure all hooks
+configure_all(engine)
+```
+
+`configure_sqlite_foreign_keys(engine)` enables foreign-key enforcement on each new
+SQLite connection. Like the timezone helper, it's idempotent and does nothing for other
+database dialects.
+
 ## Query and lookup helpers
 
 Mix `CRUDMixin` and/or `LookupMixin` into a declarative base and assign a
@@ -161,3 +188,97 @@ rejects duplicate keys.
 a statement without an existing limit or fetch clause: `first()` replaces either with a
 limit of one. `any_(session, statement)` checks whether a statement has rows.
 `count(session, Model, *criteria)` counts matching model rows with a direct aggregate.
+
+## Column types
+
+`sqlalchemy_kit.types` provides independent SQLAlchemy types:
+
+- `UTCDateTime()` rejects naive input, normalizes mapped values to UTC, and truncates
+  fractional seconds on read. It stores integer Unix seconds in a `BIGINT`.
+  `UTCDateTime(microseconds=True)` preserves microseconds and stores integer Unix
+  microseconds instead. Existing columns need migration if their units differ.
+- `Fixed()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
+  select another positive number of places. Mapped attributes are truncated toward zero
+  on read. The database or driver rejects overflow.
+- `SQLEnum(MyIntEnum)` stores enum values in an `INTEGER` column, preserving the
+  existing integer layout. `SQLEnum(MyStrEnum)` stores strings in a `VARCHAR` column.
+  Binding requires a member of the configured enum; unknown stored values raise
+  `ValueError`. Parsing external input belongs to the application. `SQLEnum.map()`
+  accepts both enum families, including mixed annotation maps.
+
+If SQLite support isn't needed, prefer SQLAlchemy's `Numeric` for fixed-point decimal
+columns. When using `Numeric` across dialects, check each database's normalization and
+rounding rules: they may differ from each other and from `Fixed`'s truncation toward
+zero.
+
+Mapped `Fixed` and `UTCDateTime` columns require `NormalizeOnRead` on the model or its
+declarative base. Reads normalize values to their stored precision without changing
+SQLAlchemy's raw attribute state or issuing a reload. Normalized values are cached per
+instance until the assigned value changes; values loaded from the database are already
+normalized. Invalid values raise on read or database binding. Core-only updates and
+updates with `synchronize_session=False` follow SQLAlchemy's normal synchronization
+rules.
+
+Use the type annotation maps on a declarative base to apply these defaults without
+specifying a column type on every model field:
+
+```python
+class Base(NormalizeOnRead, DeclarativeBase):
+    type_annotation_map = {
+        **Fixed.map(),
+        **SQLEnum.map(Status),
+        **UTCDateTime.map(),
+    }
+```
+
+Pass `precision` to `Fixed.map()` or `microseconds=True` to `UTCDateTime.map()` to
+change the defaults for that base. Use `Annotated` or an explicit mapped column for
+fields that need a different configuration.
+
+For new structured data, use SQLAlchemy's native `JSON` type; `MutableList` and
+`MutableDict` can track top-level in-place changes, but not nested changes
+automatically. No CSV-list type is provided: the reviewed application models don't
+establish a compatibility need or an unambiguous encoding for empty lists and empty
+strings.
+
+### Fixed-point SQL expressions
+
+`Fixed(3)` stores `2.400` as `2400`. SQL operates on the stored integers. Columns with
+different precisions can't be compared or added directly. A `Decimal` scalar in a
+comparison or arithmetic expression normally binds at the column's precision. An
+ordinary Python `int` may fail to bind because `Fixed` expects a `Decimal`. Use
+`Decimal("1.2")` for a fixed-point amount or an explicitly typed SQL literal for an
+unscaled integer multiplier.
+
+SQLAlchemy may infer an integer result for arithmetic even when the operands are
+fixed-point. Use `type_coerce` to specify the result type when the expression has the
+original scale. The following examples assume `Trade.amount` uses `Fixed(3)`.
+
+```python
+from decimal import Decimal
+
+from sqlalchemy import BigInteger, Numeric, func, literal, type_coerce
+from sqlalchemy_kit.types import Fixed
+
+adjusted = type_coerce(Trade.amount + Decimal("1.2"), Fixed(3))
+doubled = type_coerce(Trade.amount * literal(2, type_=BigInteger()), Fixed(3))
+total = func.sum(Trade.amount)  # SQLAlchemy retains the Fixed type.
+average_scaled = func.avg(Trade.amount, type_=Numeric())
+```
+
+Multiplying two fixed-point values produces a value with twice the scale. Dividing two
+fixed-point values produces an unscaled ratio. SQL division and rounding vary by
+database. `avg` also returns a scaled value and may contain fractional stored units.
+Divide `average_scaled` by `Decimal(1000)` in Python after fetching it, handling `None`
+for an empty result. The default `avg` result type depends on the driver, so specify
+`Numeric()` when a decimal result is needed. Avoid coercing a fractional scaled average
+directly to `Fixed`.
+
+For general multiplication, division, mixed precisions, or exact rounding rules, fetch
+the values and calculate with `Decimal` in Python. Explicit SQL expressions must account
+for scale, integer overflow, and the database's numeric behavior.
+
+Database-backed tests run against SQLite and PostgreSQL. `pytest-postgresql` starts a
+local PostgreSQL server for the tests and requires PostgreSQL server binaries, including
+`pg_ctl` and `initdb`, on the development machine. Run them with
+`uv run --no-sync pytest tests/types`.
