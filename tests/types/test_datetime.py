@@ -6,15 +6,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import BigInteger, literal, type_coerce
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import UTCDateTime
-from tests.types.conftest import Base
+from tests.models import Base
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Connection
+    from sqlalchemy.engine import Engine
 
 
 class Event(Base):
@@ -30,8 +29,8 @@ class MicrosecondEvent(Base):
 
 
 @pytest.mark.parametrize("fold", [0, 1])
+@pytest.mark.usefixtures("session")
 def test_datetime_round_trip_dst(
-    connection: Connection,
     fold: int,
 ) -> None:
     value = dt.datetime(
@@ -55,9 +54,8 @@ def test_datetime_round_trip_dst(
     assert result.tzinfo is dt.UTC
 
 
-def test_datetime_round_trip_null(
-    connection: Connection,
-) -> None:
+@pytest.mark.usefixtures("session")
+def test_datetime_round_trip_null() -> None:
     Event.create(value=None)
     Event.session().expunge_all()
 
@@ -66,9 +64,8 @@ def test_datetime_round_trip_null(
     assert result is None
 
 
-def test_datetime_reads_existing_value(
-    connection: Connection,
-) -> None:
+@pytest.mark.usefixtures("session")
+def test_datetime_reads_existing_value() -> None:
     value = dt.datetime(2020, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
 
     Event.create(value=literal(1577934245, type_=BigInteger))
@@ -79,9 +76,8 @@ def test_datetime_reads_existing_value(
     assert result == value
 
 
-def test_datetime_rejects_naive_value(
-    connection: Connection,
-) -> None:
+@pytest.mark.usefixtures("session")
+def test_datetime_rejects_naive_value() -> None:
     value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None)
 
     with pytest.raises(ValueError, match="requires an aware datetime"):
@@ -95,11 +91,12 @@ def test_datetime_rejects_naive_value(
         (dt.datetime(1970, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=2))), 0),
     ],
 )
-def test_postgresql_bind_normalizes(
+def test_datetime_bind_normalizes(
+    engine: Engine,
     value: dt.datetime | None,
     expected: int | None,
 ) -> None:
-    result = UTCDateTime().process_bind_param(value, postgresql.dialect())
+    result = UTCDateTime().process_bind_param(value, engine.dialect)
 
     assert result == expected
 
@@ -108,16 +105,18 @@ def test_postgresql_bind_normalizes(
     ("value", "expected"),
     [(None, None), (0, dt.datetime(1970, 1, 1, tzinfo=dt.UTC))],
 )
-def test_postgresql_result_normalizes(
+def test_datetime_result_normalizes(
+    engine: Engine,
     value: int | None,
     expected: dt.datetime | None,
 ) -> None:
-    result = UTCDateTime().process_result_value(value, postgresql.dialect())
+    result = UTCDateTime().process_result_value(value, engine.dialect)
 
     assert result == expected
 
 
-def test_datetime_stores_unix_microseconds(connection: Connection) -> None:
+@pytest.mark.usefixtures("session")
+def test_datetime_stores_unix_microseconds() -> None:
     MicrosecondEvent.create(
         value=dt.datetime(1970, 1, 1, 0, 0, 1, 250000, tzinfo=dt.UTC),
     )
@@ -140,8 +139,8 @@ def test_datetime_stores_unix_microseconds(connection: Connection) -> None:
         dt.datetime.max.replace(tzinfo=dt.UTC),
     ],
 )
+@pytest.mark.usefixtures("session")
 def test_datetime_round_trip_extremes(
-    connection: Connection,
     value: dt.datetime,
 ) -> None:
     MicrosecondEvent.create(value=value)
@@ -198,11 +197,11 @@ def test_datetime_assignment_accepts_none() -> None:
     assert event.value is None
 
 
-def test_datetime_rejects_naive_binding() -> None:
+def test_datetime_rejects_naive_binding(engine: Engine) -> None:
     value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None)
 
     with pytest.raises(ValueError, match="requires an aware datetime"):
-        UTCDateTime().process_bind_param(value, postgresql.dialect())
+        UTCDateTime().process_bind_param(value, engine.dialect)
 
 
 def test_datetime_truncates_seconds_on_assignment() -> None:
@@ -222,7 +221,8 @@ def test_datetime_truncates_seconds_on_assignment() -> None:
     assert event.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)
 
 
-def test_datetime_stores_unix_seconds(connection: Connection) -> None:
+@pytest.mark.usefixtures("session")
+def test_datetime_stores_unix_seconds() -> None:
     Event.create(value=dt.datetime(1970, 1, 1, 0, 0, 1, 250000, tzinfo=dt.UTC))
 
     result = list(
@@ -232,21 +232,21 @@ def test_datetime_stores_unix_seconds(connection: Connection) -> None:
     assert result == [1]
 
 
-def test_datetime_binds_microseconds_without_orm() -> None:
+def test_datetime_binds_microseconds_without_orm(engine: Engine) -> None:
     value = dt.datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=dt.UTC)
 
     result = UTCDateTime(microseconds=True).process_bind_param(
         value,
-        postgresql.dialect(),
+        engine.dialect,
     )
 
     assert result == -1
 
 
-def test_datetime_binds_seconds_without_orm() -> None:
+def test_datetime_binds_seconds_without_orm(engine: Engine) -> None:
     value = dt.datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=dt.UTC)
 
-    result = UTCDateTime().process_bind_param(value, postgresql.dialect())
+    result = UTCDateTime().process_bind_param(value, engine.dialect)
 
     assert result == -1
 
@@ -262,3 +262,14 @@ def test_datetime_annotation_map_defaults_to_seconds() -> None:
     result = UTCDateTime.map()
 
     assert result[dt.datetime].microseconds is False
+
+
+def test_datetime_normalizes_on_newly_configured_mapper() -> None:
+    class LateEvent(Base):
+        __tablename__ = "sqlalchemy_kit_test_late_event"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        value: Mapped[dt.datetime]
+
+    event = LateEvent(value=dt.datetime(2024, 1, 1, 0, 0, 1, 123456, tzinfo=dt.UTC))
+
+    assert event.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)

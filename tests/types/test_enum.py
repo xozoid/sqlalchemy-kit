@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from enum import IntEnum
-from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import Integer, inspect, literal, type_coerce
@@ -9,10 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import SQLEnum
-from tests.types.conftest import Base
-
-if TYPE_CHECKING:
-    from sqlalchemy.engine import Connection
+from tests.models import Base
 
 
 class Status(IntEnum):
@@ -27,8 +23,8 @@ class Item(Base):
 
 
 @pytest.mark.parametrize(("value", "expected"), [(Status.DONE, 2), (None, None)])
+@pytest.mark.usefixtures("session")
 def test_enum_stores_integer(
-    connection: Connection,
     value: Status | None,
     expected: int | None,
 ) -> None:
@@ -45,8 +41,8 @@ def test_enum_stores_integer(
 
 
 @pytest.mark.parametrize(("stored", "expected"), [(1, Status.READY), (None, None)])
+@pytest.mark.usefixtures("session")
 def test_enum_reads_integer(
-    connection: Connection,
     stored: int | None,
     expected: Status | None,
 ) -> None:
@@ -58,9 +54,8 @@ def test_enum_reads_integer(
     assert result == expected
 
 
-def test_enum_rejects_unknown_integer(
-    connection: Connection,
-) -> None:
+@pytest.mark.usefixtures("session")
+def test_enum_rejects_unknown_integer() -> None:
     Item.create(status=literal(99, type_=Integer))
     Item.session().expunge_all()
 

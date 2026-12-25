@@ -2,21 +2,23 @@ from __future__ import annotations
 
 import datetime as dt
 import shutil
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import URL, create_engine
 from sqlalchemy.orm import Session
 
+from sqlalchemy_kit.engine import configure_all
 from tests.models import Base, Item
 
 if TYPE_CHECKING:
     from _pytest.fixtures import FixtureRequest
+    from psycopg import Connection as PsycopgConnection
     from sqlalchemy import Select
-    from sqlalchemy.engine import ScalarResult
+    from sqlalchemy.engine import Connection, Engine, ScalarResult
 
 
 def pytest_make_parametrize_id(
@@ -59,17 +61,94 @@ def data(tmp_path: Path, request: FixtureRequest, data_dir: Path) -> Path:
 
 
 @pytest.fixture
-def session() -> Iterator[Session]:
-    """Bind a session for the shared model hierarchy.
+def configured_engine() -> Iterator[Callable[..., Engine]]:
+    """Create configured engines and dispose of them after the test.
 
     Yields:
-        The bound session.
+        A factory for configured engines.
     """
-    engine = create_engine("sqlite://")
+    engines: list[Engine] = []
+
+    def create(url: str | URL, **kwargs: object) -> Engine:
+        engine = create_engine(url, **kwargs)
+        engines.append(engine)
+        configure_all(engine)
+        return engine
+
+    yield create
+    for engine in engines:
+        engine.dispose()
+
+
+@pytest.fixture
+def engine_sqlite(tmp_path: Path, configured_engine: Callable[..., Engine]) -> Engine:
+    """Create a SQLite engine with foreign keys enabled.
+
+    Returns:
+        An engine connected to a fresh SQLite database.
+    """
+    return configured_engine(
+        f"sqlite:///{tmp_path / 'test.db'}",
+        connect_args={"timeout": 0},
+    )
+
+
+@pytest.fixture
+def engine_postgres(
+    postgresql: PsycopgConnection[tuple[object, ...]],
+    configured_engine: Callable[..., Engine],
+) -> Engine:
+    """Create a PostgreSQL engine with a UTC session timezone.
+
+    Returns:
+        An engine connected to a fresh PostgreSQL database.
+    """
+    info = postgresql.info
+    url = URL.create(
+        "postgresql+psycopg",
+        username=info.user,
+        password=info.password,
+        host=info.host,
+        port=info.port,
+        database=info.dbname,
+    )
+    return configured_engine(url)
+
+
+@pytest.fixture(
+    params=["engine_sqlite", "engine_postgres"],
+    ids=["sqlite", "postgresql"],
+)
+def engine(request: FixtureRequest) -> Engine:
+    """Provide an engine for each supported database.
+
+    Returns:
+        The selected database engine.
+    """
+    return cast("Engine", request.getfixturevalue(request.param))
+
+
+@pytest.fixture
+def connection(engine: Engine) -> Iterator[Connection]:
+    """Open a connection to each supported database.
+
+    Yields:
+        The database connection.
+    """
+    with engine.connect() as connection:
+        yield connection
+
+
+@pytest.fixture
+def session(engine: Engine) -> Iterator[Session]:
+    """Bind a session for the shared models on each supported database.
+
+    Yields:
+        The bound database session.
+    """
     Base.metadata.create_all(engine)
     with Session(engine) as session, Base.set_session(session):
         yield session
-    engine.dispose()
 
 
 @pytest.fixture

@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from sqlalchemy_kit import CRUDMixin, LookupMixin, SessionProvider
+from sqlalchemy_kit.types import Decimal as SQLDecimal
+from sqlalchemy_kit.types import UTCDateTime
 
 
 class Base(CRUDMixin, LookupMixin, DeclarativeBase):
     __session_provider__ = SessionProvider()
+    type_annotation_map: ClassVar = {
+        **SQLDecimal.map(),
+        **UTCDateTime.map(),
+    }
 
 
 class Item(Base):

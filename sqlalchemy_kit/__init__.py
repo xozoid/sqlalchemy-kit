@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy_kit._version import __version__
 from sqlalchemy_kit.crud import CRUDMixin
+from sqlalchemy_kit.engine import configure_sqlite_foreign_keys, configure_utc_timezone
 from sqlalchemy_kit.lookup import LookupMixin
 from sqlalchemy_kit.results import (
     ResultStream,
@@ -23,6 +24,8 @@ __all__ = [
     "__version__",
     "any_",
     "col0",
+    "configure_sqlite_foreign_keys",
+    "configure_utc_timezone",
     "count",
     "first",
     "to_dict",

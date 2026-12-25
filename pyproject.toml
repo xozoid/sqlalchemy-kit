@@ -40,7 +40,7 @@ format = [
 lint = ["ruff==0.17.8"]
 prek = ["prek==0.6.1"]
 spell = ["codespell==2.4.3"]
-test = ["pytest==9.2.0"]
+test = ["psycopg[binary]==3.3.11", "pytest-postgresql==11.0.0", "pytest==9.2.0"]
 types = ["basedpyright==1.40.2", { include-group = "test" }]
 
 [tool.basedpyright]

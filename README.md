@@ -99,6 +99,33 @@ matching the configured name and a GitHub environment named `pypi`.
 [pypi-badge]: https://img.shields.io/pypi/v/sqlalchemy-kit.svg
 [pypi-url]: https://pypi.org/project/sqlalchemy-kit/
 
+## Engine configuration
+
+Call `configure_utc_timezone(engine)` before using an engine to set PostgreSQL
+connections to UTC when they're created. The helper can be called repeatedly and does
+nothing for other database dialects. If application code changes a connection's session
+timezone later, that setting persists across pool checkouts.
+
+```python
+from sqlalchemy import create_engine
+from sqlalchemy_kit import (
+    configure_all,
+    configure_sqlite_foreign_keys,
+    configure_utc_timezone,
+)
+
+engine = create_engine(database_url)
+configure_utc_timezone(engine)
+configure_sqlite_foreign_keys(engine)
+
+# Or configure all hooks
+configure_all(engine)
+```
+
+`configure_sqlite_foreign_keys(engine)` enables foreign-key enforcement on each new
+SQLite connection. Like the timezone helper, it's idempotent and does nothing for other
+database dialects.
+
 ## Query and lookup helpers
 
 Mix `CRUDMixin` and/or `LookupMixin` into a declarative base and assign a
@@ -200,7 +227,7 @@ automatically. No CSV-list type is provided: the reviewed application models don
 establish a compatibility need or an unambiguous encoding for empty lists and empty
 strings.
 
-To run the PostgreSQL integration test, install a compatible SQLAlchemy PostgreSQL DBAPI
-driver and set `SQLALCHEMY_KIT_POSTGRESQL_URL` to a test database URL, then run
-`uv run --no-sync pytest tests/types`. The tests create tables in a transaction that's
-rolled back.
+Database-backed tests run against SQLite and PostgreSQL. `pytest-postgresql` starts a
+local PostgreSQL server for the tests and requires PostgreSQL server binaries, including
+`pg_ctl` and `initdb`, on the development machine. Run them with
+`uv run --no-sync pytest tests/types`.

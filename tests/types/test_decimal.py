@@ -10,10 +10,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
 from sqlalchemy_kit.types import Decimal as SQLDecimal
-from tests.types.conftest import Base
+from tests.models import Base
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Connection
+    from sqlalchemy.engine import Engine
 
 
 Decimal3 = Annotated[Decimal, mapped_column(SQLDecimal(precision=3))]
@@ -70,8 +70,8 @@ def decimal_model(
     ],
     indirect=["decimal_model"],
 )
+@pytest.mark.usefixtures("session")
 def test_decimal_stores_scaled_integer(
-    connection: Connection,
     decimal_model: type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom],
     value: Decimal,
     expected: int,
@@ -99,8 +99,8 @@ def test_decimal_stores_scaled_integer(
     ],
     indirect=["decimal_model"],
 )
+@pytest.mark.usefixtures("session")
 def test_decimal_reads_existing_integer(
-    connection: Connection,
     decimal_model: type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom],
     expected: Decimal,
 ) -> None:
@@ -112,8 +112,8 @@ def test_decimal_reads_existing_integer(
     assert result == expected
 
 
+@pytest.mark.usefixtures("session")
 def test_decimal_reads_null(
-    connection: Connection,
     decimal_model: type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom],
 ) -> None:
     decimal_model.create(value=literal(None, type_=BigInteger))
@@ -124,8 +124,8 @@ def test_decimal_reads_null(
     assert result is None
 
 
+@pytest.mark.usefixtures("session")
 def test_decimal_writes_null(
-    connection: Connection,
     decimal_model: type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom],
 ) -> None:
     decimal_model.create(value=None)
@@ -140,8 +140,8 @@ def test_decimal_writes_null(
     assert result == [None]
 
 
+@pytest.mark.usefixtures("session")
 def test_decimal_rejects_overflow(
-    connection: Connection,
     decimal_model: type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom],
 ) -> None:
     with pytest.raises((OverflowError, DataError)):
@@ -159,6 +159,7 @@ def test_configurable_decimal_rejects_nonpositive_precision(precision: int) -> N
     [
         (AmountDefault, Decimal("0.123456789"), Decimal("0.123456")),
         (AmountCustom, Decimal("-1.239"), Decimal("-1.23")),
+        (Amount3, Decimal("-0.0009"), Decimal("0.000")),
         (Amount3, None, None),
     ],
 )
@@ -205,3 +206,28 @@ def test_decimal_annotation_map_defaults_to_six_places() -> None:
     result = SQLDecimal.map()
 
     assert result[Decimal].precision == 6
+
+
+def test_decimal_truncates_on_newly_configured_mapper() -> None:
+    class LateAmount(Base):
+        __tablename__ = "sqlalchemy_kit_test_late_amount"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        value: Mapped[Decimal] = mapped_column(SQLDecimal(precision=3))
+
+    instance = LateAmount(value=Decimal("-1.2349"))
+
+    assert instance.value == Decimal("-1.234")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(Decimal("-1.239"), -123), (Decimal("-0.009"), 0)],
+)
+def test_decimal_bind_truncates_negative_toward_zero(
+    engine: Engine,
+    value: Decimal,
+    expected: int,
+) -> None:
+    result = SQLDecimal(precision=2).process_bind_param(value, engine.dialect)
+
+    assert result == expected
