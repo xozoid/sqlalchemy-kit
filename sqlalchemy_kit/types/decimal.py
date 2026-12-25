@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal as PyDecimal
 from functools import partial
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from sqlalchemy import BigInteger, event
 from sqlalchemy.orm import Mapper
@@ -14,6 +14,18 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
 
 DEFAULT_PRECISION = 6
+
+
+def _scale_and_truncate(value: PyDecimal, precision: int) -> int:
+    if not value.is_finite():
+        return int(value)
+    sign, digits, exponent = value.as_tuple()
+    return int(PyDecimal((sign, digits, cast("int", exponent) + precision)))
+
+
+def _from_scaled(value: int, precision: int) -> PyDecimal:
+    sign, digits, _exponent = PyDecimal(value).as_tuple()
+    return PyDecimal((sign, digits, -precision))
 
 
 class Decimal(TypeDecorator[PyDecimal]):
@@ -55,7 +67,7 @@ class Decimal(TypeDecorator[PyDecimal]):
         Returns:
             The scaled integer, or None.
         """
-        return None if value is None else int(value * self.factor)
+        return None if value is None else _scale_and_truncate(value, self.precision)
 
     @override
     def process_result_value(
@@ -68,7 +80,7 @@ class Decimal(TypeDecorator[PyDecimal]):
         Returns:
             The decimal value, or None.
         """
-        return None if value is None else PyDecimal(value).scaleb(-self.precision)
+        return None if value is None else _from_scaled(value, self.precision)
 
 
 def _normalize_assignment(
@@ -77,11 +89,10 @@ def _normalize_assignment(
     _old_value: object,
     _initiator: object,
     *,
-    factor: int,
     precision: int,
 ) -> object:
     if isinstance(value, PyDecimal):
-        return PyDecimal(int(value * factor)).scaleb(-precision)
+        return _from_scaled(_scale_and_truncate(value, precision), precision)
     return value
 
 
@@ -98,7 +109,6 @@ def _configure_decimal_attributes(
                     "set",
                     partial(
                         _normalize_assignment,
-                        factor=column.type.factor,
                         precision=column.type.precision,
                     ),
                     retval=True,

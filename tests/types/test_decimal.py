@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Annotated
 
 import pytest
@@ -231,3 +231,21 @@ def test_decimal_bind_truncates_negative_toward_zero(
     result = SQLDecimal(precision=2).process_bind_param(value, engine.dialect)
 
     assert result == expected
+
+
+@pytest.mark.parametrize("sign", ["", "-"])
+def test_decimal_truncates_independently_of_decimal_context(
+    engine: Engine,
+    sign: str,
+) -> None:
+    value = Decimal(f"{sign}1.23456799999999999999999999999")
+    expected = Decimal(f"{sign}1.234567")
+    with localcontext() as context:
+        context.prec = 4
+        instance = AmountDefault(value=value)
+        stored = SQLDecimal().process_bind_param(value, engine.dialect)
+        restored = SQLDecimal().process_result_value(stored, engine.dialect)
+
+    assert instance.value == expected
+    assert stored == (-1234567 if sign else 1234567)
+    assert restored == expected
