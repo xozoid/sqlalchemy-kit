@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import datetime as dt
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from tests.models import Base, Item
 
 if TYPE_CHECKING:
     from _pytest.fixtures import FixtureRequest
@@ -50,3 +54,30 @@ def data(tmp_path: Path, request: FixtureRequest, data_dir: Path) -> Path:
     else:
         shutil.copyfile(source, tmp_path / source.name)
     return tmp_path
+
+
+@pytest.fixture
+def session() -> Iterator[Session]:
+    """Bind a session for the shared model hierarchy.
+
+    Yields:
+        The bound session.
+    """
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, Base.set_session(session):
+        yield session
+    engine.dispose()
+
+
+@pytest.fixture
+def items(session: Session) -> list[Item]:
+    """Create two items in the bound session.
+
+    Returns:
+        The created items.
+    """
+    items = [Item(id=1, name="a"), Item(id=2, name="b")]
+    session.add_all(items)
+    session.flush()
+    return items

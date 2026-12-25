@@ -98,3 +98,51 @@ matching the configured name and a GitHub environment named `pypi`.
   https://github.com/xozoid/sqlalchemy-kit/actions/workflows/ci.yml/badge.svg?branch=main
 [pypi-badge]: https://img.shields.io/pypi/v/sqlalchemy-kit.svg
 [pypi-url]: https://pypi.org/project/sqlalchemy-kit/
+
+## Query and lookup helpers
+
+Mix `CRUDMixin` and/or `LookupMixin` into a declarative base and assign a
+`SessionProvider` as described above. With a session bound, model classes can use
+`where()` to build a SQLAlchemy `Select`, or `yield_()`, `one()`, `one_or_none()`,
+`first()`, `any_()`, and `count()` with SQL expression criteria. Native SQLAlchemy
+statements remain available for joins and projections.
+`Model.with_(Model.id, Model.name)` selects expressions while retaining the model as a
+FROM clause; the returned statement can be composed with `.where()` and executed using
+the session. `yield_()` returns an iterator, fetching rows in batches of 100 by default;
+override `__yield_per__` on the model or base to change the batch size. Consume it while
+the session remains open. `create(**values)` adds and flushes the object.
+`delete_inst()` also flushes by default. Pass `_flush=False` to either to skip the
+immediate flush; SQLAlchemy may still flush pending changes automatically later. Neither
+operation commits. The `_flush` keyword is reserved by `create()`. Constructor and
+update dictionary keys are validated by SQLAlchemy at runtime, not statically checked
+against the model.
+
+`update(values, *criteria)` and `delete(*criteria)` require at least one criterion. Use
+`update_all(values)` or `delete_all()` to affect every row. A criterion that always
+evaluates to true also affects every row. Bulk operations use SQLAlchemy's default
+`auto` session synchronization. They bypass ORM per-instance cascades and events;
+database foreign key cascades must be configured separately. The returned row count is
+the matched count reported by the driver, which can vary by dialect; if unavailable, the
+helper raises `RuntimeError` after executing the statement. Neither bulk nor instance
+operations commit or roll back.
+
+`save()` adds transient or detached objects, `refresh()` reloads a persistent object,
+`delete_inst()` deletes an object, and `expunge_inst()` detaches it. SQLAlchemy's normal
+state restrictions apply. Objects attached to another session are rejected; detached
+objects may be attached to the currently bound session. Bulk methods are class methods
+and should be called on the model class.
+
+`Model.lut(Model.id, Model.name, *criteria)` selects only those expressions and returns
+a typed dictionary. `to_dict()` executes a two-column `Select` using an explicit
+session, for example `to_dict(session, select(Model.id, Model.name))`. Both reject
+duplicate keys with `ValueError` and perform no caching. All helpers use the bound
+synchronous session and leave its lifecycle and transaction to the caller.
+
+Standalone result helpers also accept a session and a `Select`. `col0()` iterates a
+single selected column in batches of 100 by default (pass `yield_per` to change it).
+`to_dict_tuple()` maps the first selected column to a tuple of the remaining columns and
+rejects duplicate keys.
+
+`first(session, statement)` returns the first selected value and adds a SQL limit.
+`any_(session, statement)` checks whether a statement has rows.
+`count(session, Model, *criteria)` counts matching model rows with a direct aggregate.
