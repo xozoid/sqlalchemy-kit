@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import BigInteger, literal, type_coerce, update
+from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
@@ -80,7 +81,7 @@ def test_datetime_reads_existing_value() -> None:
 def test_datetime_rejects_naive_value() -> None:
     value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC).replace(tzinfo=None)
 
-    with pytest.raises(ValueError, match="requires an aware datetime"):
+    with pytest.raises(StatementError, match="requires an aware datetime"):
         Event.create(value=value)
 
 

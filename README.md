@@ -194,30 +194,31 @@ limit of one. `any_(session, statement)` checks whether a statement has rows.
 `sqlalchemy_kit.types` provides independent SQLAlchemy types:
 
 - `UTCDateTime()` rejects naive input, normalizes mapped values to UTC, and truncates
-  fractional seconds on assignment. It stores integer Unix seconds in a `BIGINT`.
+  fractional seconds on read. It stores integer Unix seconds in a `BIGINT`.
   `UTCDateTime(microseconds=True)` preserves microseconds and stores integer Unix
   microseconds instead. Existing columns need migration if their units differ.
 - `Decimal()` stores six fractional decimal places in a `BIGINT`; pass `precision` to
   select another positive number of places. Mapped attributes are truncated toward zero
-  on assignment. The database or driver rejects overflow.
+  on read. The database or driver rejects overflow.
 - `SQLEnum(MyIntEnum)` stores enum values in an `INTEGER` column, preserving the
   existing integer layout. `SQLEnum(MyStrEnum)` stores strings in a `VARCHAR` column.
   Binding requires a member of the configured enum; unknown stored values raise
   `ValueError`. Parsing external input belongs to the application. `SQLEnum.map()`
   accepts both enum families, including mixed annotation maps.
 
-Mapper configuration listeners attach to mapped `Decimal` and `UTCDateTime` columns
-across declarative bases. They normalize assignments so reads before a flush match
-stored values. ORM bulk updates bypass assignment events, so a session listener expires
-clean normalized attributes on loaded instances after synchronized ORM updates; the next
-read reloads their stored values. Core-only updates and updates with
-`synchronize_session=False` follow SQLAlchemy's normal synchronization rules.
+Mapped `Decimal` and `UTCDateTime` columns require `NormalizeOnRead` on the model or its
+declarative base. Reads normalize values to their stored precision without changing
+SQLAlchemy's raw attribute state or issuing a reload. Normalized values are cached per
+instance until the assigned value changes; values loaded from the database are already
+normalized. Invalid values raise on read or database binding. Core-only updates and
+updates with `synchronize_session=False` follow SQLAlchemy's normal synchronization
+rules.
 
 Use the type annotation maps on a declarative base to apply these defaults without
 specifying a column type on every model field:
 
 ```python
-class Base(DeclarativeBase):
+class Base(NormalizeOnRead, DeclarativeBase):
     type_annotation_map = {
         **Decimal.map(),
         **SQLEnum.map(Status),

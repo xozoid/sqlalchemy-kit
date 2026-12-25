@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
-from functools import partial
 from typing import TYPE_CHECKING, override
 
-from sqlalchemy import BigInteger, event
-from sqlalchemy.orm import Mapper
+from sqlalchemy import BigInteger
 from sqlalchemy.types import TypeDecorator
 
 if TYPE_CHECKING:
@@ -100,30 +98,3 @@ class UTCDateTime(TypeDecorator[dt.datetime]):
         return dt.datetime.fromtimestamp(seconds, tz=dt.UTC).replace(
             microsecond=microseconds,
         )
-
-
-def _normalize_assignment(
-    _target: object,
-    value: object,
-    _old_value: object,
-    _initiator: object,
-    *,
-    datetime_type: UTCDateTime,
-) -> object:
-    if not isinstance(value, dt.datetime):
-        return value
-    return datetime_type.normalize(value)
-
-
-@event.listens_for(Mapper, "mapper_configured")
-def _configure_datetime_attributes(mapper: Mapper[object], model: type[object]) -> None:
-    for attribute in mapper.column_attrs:
-        for column in attribute.columns:
-            if isinstance(column.type, UTCDateTime):
-                event.listen(
-                    getattr(model, attribute.key),
-                    "set",
-                    partial(_normalize_assignment, datetime_type=column.type),
-                    retval=True,
-                )
-                break

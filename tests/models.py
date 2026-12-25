@@ -8,10 +8,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from sqlalchemy_kit import CRUDMixin, LookupMixin, SessionProvider
 from sqlalchemy_kit.types import Decimal as SQLDecimal
-from sqlalchemy_kit.types import UTCDateTime
+from sqlalchemy_kit.types import NormalizeOnRead, UTCDateTime
 
 
-class Base(CRUDMixin, LookupMixin, DeclarativeBase):
+class Base(NormalizeOnRead, CRUDMixin, LookupMixin, DeclarativeBase):
     __session_provider__ = SessionProvider()
     type_annotation_map: ClassVar = {
         **SQLDecimal.map(),

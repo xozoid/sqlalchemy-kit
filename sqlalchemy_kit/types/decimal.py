@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from decimal import Decimal as PyDecimal
-from functools import partial
 from typing import TYPE_CHECKING, cast, override
 
-from sqlalchemy import BigInteger, event
-from sqlalchemy.orm import Mapper
+from sqlalchemy import BigInteger
 from sqlalchemy.types import TypeDecorator
 
 if TYPE_CHECKING:
@@ -69,6 +67,14 @@ class Decimal(TypeDecorator[PyDecimal]):
         """
         return None if value is None else _scale_and_truncate(value, self.precision)
 
+    def normalize(self, value: PyDecimal) -> PyDecimal:
+        """Return the value at the configured precision.
+
+        Returns:
+            The value truncated toward zero.
+        """
+        return _from_scaled(_scale_and_truncate(value, self.precision), self.precision)
+
     @override
     def process_result_value(
         self,
@@ -81,36 +87,3 @@ class Decimal(TypeDecorator[PyDecimal]):
             The decimal value, or None.
         """
         return None if value is None else _from_scaled(value, self.precision)
-
-
-def _normalize_assignment(
-    _target: object,
-    value: object,
-    _old_value: object,
-    _initiator: object,
-    *,
-    precision: int,
-) -> object:
-    if isinstance(value, PyDecimal):
-        return _from_scaled(_scale_and_truncate(value, precision), precision)
-    return value
-
-
-@event.listens_for(Mapper, "mapper_configured")
-def _configure_decimal_attributes(
-    mapper: Mapper[object],
-    model: type[object],
-) -> None:
-    for attribute in mapper.column_attrs:
-        for column in attribute.columns:
-            if isinstance(column.type, Decimal):
-                event.listen(
-                    getattr(model, attribute.key),
-                    "set",
-                    partial(
-                        _normalize_assignment,
-                        precision=column.type.precision,
-                    ),
-                    retval=True,
-                )
-                break

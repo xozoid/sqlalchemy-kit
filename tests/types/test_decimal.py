@@ -271,5 +271,6 @@ def test_decimal_update_paths(path: str) -> None:
 
 
 def test_decimal_rejects_nonfinite_value() -> None:
+    instance = Amount3(value=Decimal("NaN"))
     with pytest.raises(ValueError, match="NaN"):
-        Amount3(value=Decimal("NaN"))
+        _ = instance.value
