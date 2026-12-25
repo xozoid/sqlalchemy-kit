@@ -14,6 +14,7 @@ from sqlalchemy_kit import SessionMixin, SessionProvider
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from sqlalchemy import Engine
@@ -33,8 +34,23 @@ class Item(Base):
     value: Mapped[int] = mapped_column(primary_key=True)
 
 
+class TrackedSession(Session):
+    closed = False
+
+    def close(self) -> None:
+        self.closed = True
+        super().close()
+
+
 class OtherBase(SessionMixin, DeclarativeBase):
     __session_provider__ = SessionProvider()
+
+
+def _bound_session(
+    owner: SessionProvider | type[SessionMixin],
+    engine: Engine | None = None,
+) -> AbstractContextManager[Session]:
+    return owner.new_session(lambda: Session(engine))
 
 
 @pytest.fixture
@@ -66,7 +82,7 @@ def test_provider_unbound_raises(provider: SessionProvider) -> None:
 
 @pytest.mark.parametrize("owner", [Base, Model])
 def test_session_inherits_base_binding(owner: type[SessionMixin]) -> None:
-    with Session() as session, Base.set_session(session):
+    with _bound_session(Base) as session:
         result = owner.session()
 
     assert result is session
@@ -74,8 +90,7 @@ def test_session_inherits_base_binding(owner: type[SessionMixin]) -> None:
 
 def test_session_other_base_is_unbound() -> None:
     with (
-        Session() as session,
-        Base.set_session(session),
+        _bound_session(Base),
         pytest.raises(UnboundExecutionError),
     ):
         OtherBase.session()
@@ -83,10 +98,8 @@ def test_session_other_base_is_unbound() -> None:
 
 def test_session_other_base_binding_is_independent() -> None:
     with (
-        Session() as first,
-        Session() as second,
-        Base.set_session(first),
-        OtherBase.set_session(second),
+        _bound_session(Base) as first,
+        _bound_session(OtherBase),
     ):
         result = Base.session()
 
@@ -95,10 +108,8 @@ def test_session_other_base_binding_is_independent() -> None:
 
 def test_session_nested_binding_uses_inner_session(provider: SessionProvider) -> None:
     with (
-        Session() as outer,
-        Session() as inner,
-        provider.set_session(outer),
-        provider.set_session(inner),
+        _bound_session(provider),
+        _bound_session(provider) as inner,
     ):
         result = provider.session()
 
@@ -106,8 +117,8 @@ def test_session_nested_binding_uses_inner_session(provider: SessionProvider) ->
 
 
 def test_session_restores_nested_binding(provider: SessionProvider) -> None:
-    with Session() as outer, Session() as inner, provider.set_session(outer):
-        with provider.set_session(inner):
+    with _bound_session(provider) as outer:
+        with _bound_session(provider):
             pass
 
         result = provider.session()
@@ -116,9 +127,9 @@ def test_session_restores_nested_binding(provider: SessionProvider) -> None:
 
 
 def test_session_restores_binding_after_exception(provider: SessionProvider) -> None:
-    with Session() as outer, Session() as inner, provider.set_session(outer):
+    with _bound_session(provider) as outer:
         msg = "failure"
-        with pytest.raises(ValueError, match="failure"), provider.set_session(inner):
+        with pytest.raises(ValueError, match="failure"), _bound_session(provider):
             raise ValueError(msg)
 
         result = provider.session()
@@ -127,7 +138,7 @@ def test_session_restores_binding_after_exception(provider: SessionProvider) -> 
 
 
 def test_session_unbound_after_context(provider: SessionProvider) -> None:
-    with Session() as session, provider.set_session(session):
+    with _bound_session(provider):
         pass
 
     with pytest.raises(UnboundExecutionError):
@@ -138,7 +149,7 @@ def test_session_thread_isolation(provider: SessionProvider) -> None:
     barrier = Barrier(2)
 
     def work() -> bool:
-        with Session() as session, provider.set_session(session):
+        with _bound_session(provider) as session:
             barrier.wait(timeout=5)
             return provider.session() is session
 
@@ -151,26 +162,71 @@ def test_session_thread_isolation(provider: SessionProvider) -> None:
 
 def test_session_task_isolation(provider: SessionProvider) -> None:
     async def run() -> list[bool]:
-        async def work(session: Session) -> bool:
-            with provider.set_session(session):
+        async def work() -> bool:
+            with _bound_session(provider) as session:
                 await asyncio.sleep(0)
                 return provider.session() is session
 
-        with Session() as first, Session() as second:
-            return list(await asyncio.gather(work(first), work(second)))
+        return list(await asyncio.gather(work(), work()))
 
     result = asyncio.run(run())
 
     assert result == [True, True]
 
 
+def test_set_session_uses_caller_session() -> None:
+    with Session() as session, Base.set_session(session):
+        result = Base.session()
+
+    assert result is session
+
+
+def test_new_session_closes_created_session(provider: SessionProvider) -> None:
+    with provider.new_session(TrackedSession) as session:
+        pass
+
+    assert session.closed
+
+
+def test_new_session_commits_on_success(
+    engine: Engine,
+    provider: SessionProvider,
+) -> None:
+    with _bound_session(provider, engine) as session:
+        session.execute(insert(Item).values(value=1))
+
+    with Session(engine) as verify:
+        result = verify.execute(select(Item.value)).scalars().all()
+
+    assert result == [1]
+
+
+def test_new_session_rolls_back_on_exception(
+    engine: Engine,
+    provider: SessionProvider,
+) -> None:
+    def fail() -> None:
+        with _bound_session(provider, engine) as session:
+            session.execute(insert(Item).values(value=1))
+            msg = "failure"
+            raise ValueError(msg)
+
+    with pytest.raises(ValueError, match="failure"):
+        fail()
+
+    with Session(engine) as verify:
+        result = verify.execute(select(Item.value)).scalars().all()
+
+    assert result == []
+
+
 def test_independent_commit_survives_outer_rollback(
     engine: Engine,
     provider: SessionProvider,
 ) -> None:
-    with Session(engine) as outer, Session(engine) as inner:
+    with Session(engine) as outer:
         outer.begin()
-        with inner.begin(), provider.set_session(inner):
+        with _bound_session(provider, engine) as inner:
             inner.execute(insert(Item).values(value=1))
         outer.execute(insert(Item).values(value=2))
 
@@ -185,7 +241,7 @@ def test_savepoint_release_does_not_survive_outer_rollback(
     engine: Engine,
     provider: SessionProvider,
 ) -> None:
-    with Session(engine) as session, session.begin(), provider.set_session(session):
+    with _bound_session(provider, engine) as session:
         session.execute(insert(Item).values(value=1))
         with session.begin_nested():
             session.execute(insert(Item).values(value=2))
@@ -202,10 +258,8 @@ def test_independent_sqlite_writer_raises_when_locked(
     provider: SessionProvider,
 ) -> None:
     with (
-        Session(engine) as outer,
+        _bound_session(provider, engine) as outer,
         Session(engine) as inner,
-        outer.begin(),
-        provider.set_session(outer),
     ):
         outer.execute(insert(Item).values(value=1))
 

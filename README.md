@@ -13,7 +13,7 @@ Give each independent model hierarchy its own provider. All subclasses inherit t
 provider; separate bases are isolated unless they explicitly share one.
 
 ```python
-from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy_kit import SessionMixin, SessionProvider
 
 
@@ -25,10 +25,20 @@ with Session(engine) as session, session.begin(), Base.set_session(session):
     assert Base.session() is session
 ```
 
-A standalone `SessionProvider` exposes the same `set_session()` and `session()` methods.
-An unbound lookup raises SQLAlchemy's `UnboundExecutionError`. Nested bindings restore
-the previous session even when an exception occurs. Binding never commits, rolls back,
-closes, or creates a session; the caller owns the transaction and lifecycle.
+Alternatively, create and bind a transactional session from a factory. The context
+commits on success, rolls back on error, and closes the session on exit.
+
+```python
+factory = sessionmaker(engine)
+with Base.new_session(factory) as session:
+    assert Base.session() is session
+```
+
+A standalone `SessionProvider` exposes the same session methods. An unbound lookup
+raises SQLAlchemy's `UnboundExecutionError`. Nested bindings restore the previous
+session even when an exception occurs. `set_session()` leaves the supplied session and
+transaction under the caller's control. `new_session()` owns the session and transaction
+it creates.
 
 Context variables propagate into newly created asynchronous tasks, but that doesn't make
 a synchronous session safe to share between concurrent tasks or threads. Bind a separate

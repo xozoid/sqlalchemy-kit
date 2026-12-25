@@ -1,4 +1,4 @@
-"""Context-local, caller-owned synchronous sessions."""
+"""Context-local synchronous sessions."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING, ClassVar
 from sqlalchemy.exc import UnboundExecutionError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from contextlib import AbstractContextManager
 
     from sqlalchemy.orm import Session
 
 
 class SessionProvider:
-    """Bind sessions within a context without managing their lifecycle."""
+    """Manage context-local bindings for synchronous sessions."""
 
     def __init__(self) -> None:
         """Create an independent binding provider."""
@@ -33,6 +33,21 @@ class SessionProvider:
             yield
         finally:
             self._session.reset(token)
+
+    @contextmanager
+    def new_session[S: Session](
+        self,
+        factory: Callable[[], S],
+    ) -> Generator[S, None, None]:
+        """Create and bind a session within a transaction.
+
+        Commit on success, roll back on error, and close the created session.
+
+        Yields:
+            The newly created session.
+        """
+        with factory() as session, session.begin(), self.set_session(session):
+            yield session
 
     def session(self) -> Session:
         """Return the bound session.
@@ -63,6 +78,19 @@ class SessionMixin:
             A context manager that restores the prior binding.
         """
         return cls.__session_provider__.set_session(session)
+
+    @classmethod
+    def new_session[S: Session](
+        cls,
+        factory: Callable[[], S],
+    ) -> AbstractContextManager[S]:
+        """Create and bind a transactional session through the provider.
+
+        Returns:
+            A context manager that commits on success, rolls back on error, and closes
+            the created session.
+        """
+        return cls.__session_provider__.new_session(factory)
 
     @classmethod
     def session(cls) -> Session:
