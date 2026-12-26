@@ -177,6 +177,10 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         return -self.__sub__(other)
 
     @override
+    def __neg__(self) -> _Element:
+        return type_coerce(-sql_cast(self.expr, BigInteger()), self.expr.type)
+
+    @override
     def __mul__(self, right: Any) -> _Element:
         left = self.expr
         operands = _fixed_operands(left, right)

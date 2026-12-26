@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,7 +12,6 @@ from tests.types.fixed.helpers import python_operation, truncate
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from decimal import Decimal
 
     from sqlalchemy.engine import Connection
 
@@ -30,3 +30,17 @@ def test_fixed_unary_arithmetic_matches_python(
     result = connection.scalar(select(expression))
 
     assert result == python_operation(operation)(truncate(left, 3))
+
+
+@pytest.mark.parametrize("value", [Decimal("1.2345"), None])
+def test_negation_preserves_fixed_result_type(
+    connection: Connection,
+    value: Decimal | None,
+) -> None:
+    expression = -literal(value, Fixed(4))
+
+    assert isinstance(expression.type, Fixed)
+    assert expression.type.precision == 4
+    assert connection.scalar(select(expression)) == (
+        -value if value is not None else None
+    )
