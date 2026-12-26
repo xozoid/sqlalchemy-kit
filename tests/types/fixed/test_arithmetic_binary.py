@@ -53,6 +53,7 @@ UNSUPPORTED = [
 
 
 @pytest.mark.parametrize("operation", OPERATORS)
+@pytest.mark.parametrize("reverse", [False, True])
 # NOTE: Happy path test is: does math in Python matches math in SQL?
 def test_fixed_scalar_arithmetic_matches_python(
     connection: Connection,
@@ -60,17 +61,31 @@ def test_fixed_scalar_arithmetic_matches_python(
     left: Decimal,
     right: _Scalar,
     right_precision: int | None,
+    reverse: bool,
 ) -> None:
     value = literal(left, Fixed(3))
     sql_right, python_right = prepare_right(right, right_precision)
-    if python_right == 0 and operation in OPERATORS_DIVIDE:
-        pytest.skip("division by zero is covered separately")
-    expected = python_operation(operation)(truncate(left, 3), python_right)
+    py_op = python_operation(operation)
+    python_left = truncate(left, 3)
+    if reverse:
+        if isinstance(sql_right, str) and operation is op.mod:
+            pytest.skip("Python strings intercept the modulo operator")
+        if python_left == 0 and operation in OPERATORS_DIVIDE:
+            pytest.skip("division by zero is covered separately")
+        expected = py_op(python_right, python_left)
+        stmt = operation(sql_right, value)
+        result_precision = right_precision or 3
+    else:
+        if python_right == 0 and operation in OPERATORS_DIVIDE:
+            pytest.skip("division by zero is covered separately")
+        expected = py_op(python_left, python_right)
+        stmt = operation(value, sql_right)
+        result_precision = 3
     assert isinstance(expected, Decimal)
 
-    result = connection.scalar(select(operation(value, sql_right)))
+    result = connection.scalar(select(stmt))
 
-    assert result == expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
+    assert result == truncate(expected, result_precision)
 
 
 @pytest.mark.parametrize("operation", OPERATORS)

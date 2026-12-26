@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import operator as op
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -8,6 +7,7 @@ import pytest
 from sqlalchemy import literal, select
 
 from sqlalchemy_kit.types import Fixed
+from sqlalchemy_kit.types.fixed import _COMPARATORS
 from tests.types.fixed.helpers import (
     prepare_right,
     truncate,
@@ -18,17 +18,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import Connection
 
-OPERATORS = [
-    op.eq,
-    op.ne,
-    op.lt,
-    op.le,
-    op.gt,
-    op.ge,
-]
 
-
-@pytest.mark.parametrize("operation", OPERATORS)
+@pytest.mark.parametrize("operation", _COMPARATORS)
 def test_fixed_comparison_matches_python(
     connection: Connection,
     operation: Callable[..., Any],

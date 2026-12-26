@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import operator as op
 from decimal import Decimal
 from math import gcd
-from operator import eq, ge, gt, le, lt, ne
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
 from sqlalchemy import BigInteger, Float, literal, type_coerce
@@ -16,6 +16,8 @@ from sqlalchemy.types import TypeDecorator
 from sqlalchemy.util import memoized_property
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.engine import Dialect
 
 DEFAULT_PRECISION = 6
@@ -48,12 +50,37 @@ def _from_scaled(value: int, precision: int) -> Decimal:
     return Decimal((sign, digits, -precision))
 
 
+_COMPARATORS = (
+    op.eq,
+    op.ne,
+    op.lt,
+    op.le,
+    op.gt,
+    op.ge,
+)
+_SUPPORTED: frozenset[object] = frozenset(
+    {
+        op.add,
+        op.sub,
+        op.mul,
+        cast("Callable[..., Any]", op.truediv),
+        cast("Callable[..., Any]", op.floordiv),
+        op.mod,
+        op.neg,
+        *_COMPARATORS,
+    },
+)
+
+
 class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decimal]):
     """Apply fixed-point scaling to SQL arithmetic operators."""
 
     @override
     def operate(self, op: Any, *others: Any, **kwargs: Any) -> Any:
-        if op not in {eq, ne, lt, le, gt, ge} or len(others) != 1:
+        if op not in _SUPPORTED:
+            msg = f"Fixed does not support {op.__name__}"
+            raise NotImplementedError(msg)
+        if op not in _COMPARATORS or len(others) != 1:
             return super().operate(op, *others, **kwargs)
 
         right_column = others[0]
@@ -79,12 +106,36 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         return op(left, right, **kwargs)
 
     @override
+    def reverse_operate(self, op: Any, other: Any, **kwargs: Any) -> Any:
+        operations = {
+            "add": self.__radd__,
+            "sub": self.__rsub__,
+            "mul": self.__rmul__,
+            "truediv": self.__rtruediv__,
+            "floordiv": self.__rfloordiv__,
+            "mod": self.__rmod__,
+            "pow": self.__rpow__,
+        }
+        method = operations.get(getattr(op, "__name__", ""))
+        if method is not None:
+            return method(other)
+        return super().reverse_operate(op, other, **kwargs)
+
+    @override
     def __add__(self, other: Any) -> _Element:
         return _fixed_add_sub(self.expr, other, subtract=False)
 
     @override
+    def __radd__(self, other: Any) -> _Element:
+        return self.__add__(other)
+
+    @override
     def __sub__(self, other: Any) -> _Element:
         return _fixed_add_sub(self.expr, other, subtract=True)
+
+    @override
+    def __rsub__(self, other: Any) -> _Element:
+        return -self.__sub__(other)
 
     @override
     def __mul__(self, right: Any) -> _Element:
@@ -98,29 +149,24 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         return type_coerce(scaled, operands.left_type)
 
     @override
+    def __rmul__(self, other: Any) -> _Element:
+        return self.__mul__(other)
+
+    @override
     def __truediv__(self, right: Any) -> _Element:
-        left = self.expr
-        operands = _fixed_operands(left, right)
-        numerator = sql_cast(left, BigInteger())
-        if operands.factor != 1:
-            numerator *= literal(operands.factor, BigInteger())
-        scaled = numerator.op("/")(operands.right_value)
-        return type_coerce(scaled, operands.left_type)
+        return _fixed_divide(self.expr, right, whole=False)
 
     @override
     def __floordiv__(self, right: Any) -> _Element:
-        operands = _fixed_operands(self.expr, right)
-        numerator = sql_cast(self.expr, BigInteger())
-        if operands.factor != 1:
-            numerator *= literal(operands.factor, BigInteger())
-        quotient = numerator.op("/")(operands.right_value)
-        whole = quotient.self_group().op("/")(
-            literal(operands.left_type.factor, BigInteger()),
-        )
-        return type_coerce(
-            whole.self_group() * operands.left_type.factor,
-            operands.left_type,
-        )
+        return _fixed_divide(self.expr, right, whole=True)
+
+    @override
+    def __rtruediv__(self, other: Any) -> _Element:
+        return _fixed_reverse_divide(self.expr, other, whole=False)
+
+    @override
+    def __rfloordiv__(self, other: Any) -> _Element:
+        return _fixed_reverse_divide(self.expr, other, whole=True)
 
     @override
     def __mod__(self, right: Any) -> _Element:
@@ -134,6 +180,15 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
             BigInteger(),
         )
         remainder = left % divisor
+        scaled = remainder.self_group().op("/")(literal(operands.factor, BigInteger()))
+        return type_coerce(scaled, operands.left_type)
+
+    @override
+    def __rmod__(self, other: Any) -> _Element:
+        operands = _fixed_operands(self.expr, other)
+        numerator = operands.right_value * operands.left_type.factor
+        divisor = sql_cast(self.expr, BigInteger()) * operands.factor
+        remainder = numerator.self_group() % divisor.self_group()
         scaled = remainder.self_group().op("/")(literal(operands.factor, BigInteger()))
         return type_coerce(scaled, operands.left_type)
 
@@ -279,6 +334,32 @@ class _FixedOperands(NamedTuple):
     left_type: Fixed
     right_value: ColumnElement[int]
     factor: int
+
+
+def _fixed_divide(left: _Column, right: _Operand, *, whole: bool) -> _Element:
+    operands = _fixed_operands(left, right)
+    numerator = sql_cast(left, BigInteger())
+    if operands.factor != 1:
+        numerator *= literal(operands.factor, BigInteger())
+    quotient = numerator.op("/")(operands.right_value)
+    if whole:
+        factor = operands.left_type.factor
+        quotient = quotient.self_group().op("/")(literal(factor, BigInteger()))
+        quotient = quotient.self_group() * factor
+    return type_coerce(quotient, operands.left_type)
+
+
+def _fixed_reverse_divide(left: _Column, right: _Operand, *, whole: bool) -> _Element:
+    operands = _fixed_operands(left, right)
+    factor = operands.left_type.factor
+    numerator = operands.right_value * literal(factor, BigInteger())
+    if not whole:
+        numerator *= literal(factor, BigInteger())
+    denominator = sql_cast(left, BigInteger()) * literal(operands.factor, BigInteger())
+    quotient = numerator.op("/")(denominator.self_group())
+    if whole:
+        quotient = quotient.self_group() * literal(factor, BigInteger())
+    return type_coerce(quotient, operands.left_type)
 
 
 def _fixed_add_sub(

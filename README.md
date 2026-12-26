@@ -277,12 +277,14 @@ on the right; floats and booleans are rejected. Expressions can have different
 precisions. They return a `Fixed` expression at the precision of the left operand,
 truncating toward zero. Scalar values retain their full precision and are reduced before
 use. Scalar values or scale factors outside the signed 64-bit integer range are
-rejected. Intermediate integer arithmetic must fit in a signed 64-bit integer.
-PostgreSQL raises an overflow error; SQLite can promote an overflowing intermediate to
-floating point. Fetching a `Fixed` result rejects floating-point values, but SQL
-filters, updates, and casts can use an overflowed value before fetching it. Ensure
-intermediates fit before executing the expression. Division by zero follows the database
-behavior (SQLite returns NULL; PostgreSQL raises an error).
+rejected. Intermediate integer arithmetic must fit in a signed 64-bit integer. When a
+scalar appears on the left and a `Fixed` expression on the right, reverse arithmetic
+uses the precision of the `Fixed` expression. PostgreSQL raises an overflow error;
+SQLite can promote an overflowing intermediate to floating point. Fetching a `Fixed`
+result rejects floating-point values, but SQL filters, updates, and casts can use an
+overflowed value before fetching it. Ensure intermediates fit before executing the
+expression. Division by zero follows the database behavior (SQLite returns NULL;
+PostgreSQL raises an error).
 
 ```python
 rate = "1.25"
