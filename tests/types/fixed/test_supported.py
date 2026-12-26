@@ -40,8 +40,14 @@ CASES: list[tuple[Any, str, Decimal | bool]] = [
     (ops.ifloordiv, "value //= 2; result = value", Decimal(0)),
     (ops.imod, "value %= 2; result = value", Decimal(1)),
     (operator.neg, "result = -value", Decimal(-1)),
-    (ops.is_none, "result = value is None", False),
-    (ops.is_not_none, "result = value is not None", True),
+    *(
+        (vars(operator)[name], statement, expected)
+        for name, statement, expected in (
+            ("is_none", "result = value is None", False),
+            ("is_not_none", "result = value is not None", True),
+        )
+        if name in vars(operator)
+    ),
     (operator.is_, "result = value is same_value", True),
     (operator.is_not, "result = value is not different_value", True),
     (operator.eq, "result = value == 2", False),

@@ -64,10 +64,13 @@ _OP_COMPARATORS: _Callables = (
 )
 _OP_ABS = func.abs
 _OP_UNARY: _Callables = (
-    _operators.is_none,
-    _operators.is_not_none,
     operator.neg,
     _OP_ABS,
+)
+_OP_IDENTITY_NONE: _Callables = tuple(
+    vars(operator)[name]
+    for name in ("is_none", "is_not_none")
+    if name in vars(operator)
 )
 _OP_BINARY_DIV: _Callables = (
     _operators.truediv,
@@ -97,6 +100,7 @@ _OP_SUPPORTED: _Callables = (
     *_OP_AGGREGATION,
     operator.is_,
     operator.is_not,
+    *_OP_IDENTITY_NONE,
     # Python falls back to the corresponding binary operator for in-place arithmetic.
     _operators.iadd,
     _operators.isub,
@@ -145,19 +149,8 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         if op not in _OP_SUPPORTED:
             msg = f"Fixed does not support {op.__name__}"
             raise NotImplementedError(msg)
-        operations = {
-            "add": self.__radd__,
-            "sub": self.__rsub__,
-            "mul": self.__rmul__,
-            "truediv": self.__rtruediv__,
-            "floordiv": self.__rfloordiv__,
-            "mod": self.__rmod__,
-            "pow": self.__rpow__,
-        }
-        method = operations.get(getattr(op, "__name__", ""))
-        if method is not None:
-            return method(other)
-        return super().reverse_operate(op, other, **kwargs)
+        msg = f"Unexpected {op.__name__}: reverse operator methods are overridden"
+        raise NotImplementedError(msg)
 
     @override
     def __add__(self, other: Any) -> _Element:
