@@ -106,6 +106,21 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         scaled = numerator.op("/")(operands.right_value)
         return type_coerce(scaled, operands.left_type)
 
+    @override
+    def __floordiv__(self, right: Any) -> _Element:
+        operands = _fixed_operands(self.expr, right)
+        numerator = sql_cast(self.expr, BigInteger())
+        if operands.factor != 1:
+            numerator *= literal(operands.factor, BigInteger())
+        quotient = numerator.op("/")(operands.right_value)
+        whole = quotient.self_group().op("/")(
+            literal(operands.left_type.factor, BigInteger()),
+        )
+        return type_coerce(
+            whole.self_group() * operands.left_type.factor,
+            operands.left_type,
+        )
+
 
 class Fixed(TypeDecorator[Decimal]):
     """Store fixed-point decimals as scaled integers with configurable precision.

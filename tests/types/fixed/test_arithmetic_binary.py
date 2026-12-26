@@ -23,15 +23,19 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
 
-TRUE_DIVIDE = cast("Callable[..., Any]", op.truediv)
-FLOOR_DIVIDE = cast("Callable[..., Any]", op.floordiv)
 POWER = cast("Callable[..., Any]", op.pow)
+
+OPERATORS_DIVIDE = [
+    cast("Callable[..., Any]", op.truediv),
+    cast("Callable[..., Any]", op.floordiv),
+]
 
 OPERATORS: list[object] = [
     op.add,
     op.sub,
     op.mul,
-    TRUE_DIVIDE,
+    *OPERATORS_DIVIDE,
+    pytest.param(op.mod, marks=pytest.mark.xfail),
 ]
 OPERANDS = [
     literal(Decimal("2.400"), Fixed(3)),
@@ -39,8 +43,6 @@ OPERANDS = [
 ]
 
 UNSUPPORTED = [
-    pytest.param(FLOOR_DIVIDE, marks=pytest.mark.xfail),
-    pytest.param(op.mod, marks=pytest.mark.xfail),
     pytest.param(POWER, marks=pytest.mark.xfail),
 ]
 
@@ -56,7 +58,7 @@ def test_fixed_scalar_arithmetic_matches_python(
 ) -> None:
     value = literal(left, Fixed(3))
     sql_right, python_right = prepare_right(right, right_precision)
-    if python_right == 0 and operation is TRUE_DIVIDE:
+    if python_right == 0 and operation in OPERATORS_DIVIDE:
         pytest.skip("division by zero is covered separately")
     expected = python_operation(operation)(truncate(left, 3), python_right)
     assert isinstance(expected, Decimal)
@@ -149,20 +151,28 @@ def test_fixed_arithmetic_null_operand(
     assert result is None
 
 
-def test_fixed_divide_by_zero_sqlite(engine_sqlite: Engine) -> None:
+@pytest.mark.parametrize("operation", OPERATORS_DIVIDE)
+def test_fixed_divide_by_zero_sqlite(
+    engine_sqlite: Engine,
+    operation: Callable[..., Any],
+) -> None:
     value = literal(Decimal(1), Fixed(3))
 
     with engine_sqlite.connect() as connection:
-        result = connection.scalar(select(value / 0))
+        result = connection.scalar(select(operation(value, 0)))
 
     assert result is None
 
 
-def test_fixed_divide_by_zero_postgres(engine_postgres: Engine) -> None:
+@pytest.mark.parametrize("operation", OPERATORS_DIVIDE)
+def test_fixed_divide_by_zero_postgres(
+    engine_postgres: Engine,
+    operation: Callable[..., Any],
+) -> None:
     value = literal(Decimal(1), Fixed(3))
 
     with engine_postgres.connect() as connection, pytest.raises(DBAPIError):
-        connection.scalar(select(value / 0))
+        connection.scalar(select(operation(value, 0)))
 
 
 @pytest.mark.parametrize("inner", OPERATORS)
