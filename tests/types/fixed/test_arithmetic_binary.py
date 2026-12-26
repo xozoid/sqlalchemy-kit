@@ -9,6 +9,12 @@ from sqlalchemy import literal, select
 from sqlalchemy.exc import DBAPIError
 
 from sqlalchemy_kit.types import Fixed
+from sqlalchemy_kit.types.fixed import (
+    _Column,
+    _Element,
+    _fixed_operands,
+    _Scalar,
+)
 from tests.types.fixed.helpers import (
     prepare_right,
     python_operation,
@@ -20,7 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sqlalchemy.engine import Connection, Engine
-    from sqlalchemy.sql.elements import ColumnElement
 
 
 POWER = cast("Callable[..., Any]", op.pow)
@@ -53,7 +58,7 @@ def test_fixed_scalar_arithmetic_matches_python(
     connection: Connection,
     operation: Callable[..., Any],
     left: Decimal,
-    right: int | Decimal | str,
+    right: _Scalar,
     right_precision: int | None,
 ) -> None:
     value = literal(left, Fixed(3))
@@ -116,6 +121,13 @@ def test_fixed_arithmetic_rejects_invalid_right_operand(
         operation(left, right)
 
 
+def test_fixed_arithmetic_rejects_non_fixed_left_operand() -> None:
+    left = cast("_Column", literal(1))
+
+    with pytest.raises(TypeError, match="both operands must have Fixed types"):
+        _fixed_operands(left, 1)
+
+
 @pytest.mark.usefixtures("session")
 def test_fixed_multiply_mapped_column() -> None:
     Amount3.create(value=Decimal("2.400"))
@@ -139,7 +151,7 @@ def test_fixed_multiply_mapped_column() -> None:
 )
 def test_fixed_arithmetic_null_operand(
     connection: Connection,
-    operation: Callable[..., ColumnElement[Decimal | None]],
+    operation: Callable[..., _Element],
     left: Decimal | None,
     right: int | Decimal | None,
 ) -> None:
@@ -228,7 +240,7 @@ def test_fixed_arithmetic_reduces_scalar_fraction(
 @pytest.mark.parametrize("operation", OPERATORS)
 def test_fixed_arithmetic_rejects_overflowed_result(
     connection: Connection,
-    operation: Callable[..., ColumnElement[Decimal | None]],
+    operation: Callable[..., _Element],
 ) -> None:
     value = literal(Decimal(10_000_000), Fixed(6))
     right = literal(Decimal(10_000_000), Fixed(6))
