@@ -121,6 +121,21 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
             operands.left_type,
         )
 
+    @override
+    def __mod__(self, right: Any) -> _Element:
+        operands = _fixed_operands(self.expr, right)
+        left = sql_cast(self.expr, BigInteger()) * literal(
+            operands.factor,
+            BigInteger(),
+        )
+        divisor = operands.right_value * literal(
+            operands.left_type.factor,
+            BigInteger(),
+        )
+        remainder = left % divisor
+        scaled = remainder.self_group().op("/")(literal(operands.factor, BigInteger()))
+        return type_coerce(scaled, operands.left_type)
+
 
 class Fixed(TypeDecorator[Decimal]):
     """Store fixed-point decimals as scaled integers with configurable precision.

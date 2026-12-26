@@ -28,6 +28,7 @@ POWER = cast("Callable[..., Any]", op.pow)
 OPERATORS_DIVIDE = [
     cast("Callable[..., Any]", op.truediv),
     cast("Callable[..., Any]", op.floordiv),
+    op.mod,
 ]
 
 OPERATORS: list[object] = [
@@ -35,7 +36,6 @@ OPERATORS: list[object] = [
     op.sub,
     op.mul,
     *OPERATORS_DIVIDE,
-    pytest.param(op.mod, marks=pytest.mark.xfail),
 ]
 OPERANDS = [
     literal(Decimal("2.400"), Fixed(3)),
