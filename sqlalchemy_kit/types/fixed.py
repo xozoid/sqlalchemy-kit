@@ -50,7 +50,11 @@ def _from_scaled(value: int, precision: int) -> Decimal:
     return Decimal((sign, digits, -precision))
 
 
-_OP_COMPARATORS = (
+type _Callables = tuple[Callable[..., Any], ...]
+_operators: Any = operator
+
+
+_OP_COMPARATORS: _Callables = (
     operator.eq,
     operator.ne,
     operator.lt,
@@ -58,32 +62,48 @@ _OP_COMPARATORS = (
     operator.gt,
     operator.ge,
 )
-_OP_UNARY = (
+_OP_ABS = func.abs
+_OP_UNARY: _Callables = (
+    _operators.is_none,
+    _operators.is_not_none,
     operator.neg,
-    func.abs,
+    _OP_ABS,
 )
-_OP_BINARY_DIV = (
-    cast("Callable[..., Any]", operator.truediv),
-    cast("Callable[..., Any]", operator.floordiv),
-    operator.mod,
+_OP_BINARY_DIV: _Callables = (
+    _operators.truediv,
+    _operators.floordiv,
+    _operators.mod,
 )
-_OP_BINARY = (
+_OP_BINARY: _Callables = (
     operator.add,
     operator.sub,
     operator.mul,
     *_OP_BINARY_DIV,
 )
-_OP_AGGREGATION = (
-    func.sum,
-    func.min,
-    func.max,
-    func.avg,
+_OP_SUM = func.sum
+_OP_MIN = func.min
+_OP_MAX = func.max
+_OP_AVG = func.avg
+_OP_AGGREGATION: _Callables = (
+    _OP_SUM,
+    _OP_MIN,
+    _OP_MAX,
+    _OP_AVG,
 )
-_OP_SUPPORTED = (
+_OP_SUPPORTED: _Callables = (
     *_OP_BINARY,
     *_OP_UNARY,
     *_OP_COMPARATORS,
     *_OP_AGGREGATION,
+    operator.is_,
+    operator.is_not,
+    # Python falls back to the corresponding binary operator for in-place arithmetic.
+    _operators.iadd,
+    _operators.isub,
+    _operators.imul,
+    _operators.itruediv,
+    _operators.ifloordiv,
+    _operators.imod,
 )
 
 
@@ -209,16 +229,6 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         remainder = numerator.self_group() % divisor.self_group()
         scaled = remainder.self_group().op("/")(literal(operands.factor, BigInteger()))
         return type_coerce(scaled, operands.left_type)
-
-    @override
-    def __pow__(self, other: Any) -> _Element:
-        msg = "Fixed exponentiation is not supported"
-        raise NotImplementedError(msg)
-
-    @override
-    def __rpow__(self, other: Any) -> _Element:
-        msg = "Fixed exponentiation is not supported"
-        raise NotImplementedError(msg)
 
 
 class Fixed(TypeDecorator[Decimal]):

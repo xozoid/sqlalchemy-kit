@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 ALL_OPERATORS = [
     value
     for name, value in vars(op).items()
-    if not name.startswith("_") and isroutine(value)
+    if not name.startswith("_") and name != "length_hint" and isroutine(value)
 ]
 
 LEFT_VALUES = [

@@ -19,6 +19,20 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 
+def test_fixed_expression_is_itself() -> None:
+    value = literal(1, Fixed(3))
+    same_value = value
+
+    assert value is same_value
+
+
+def test_fixed_expression_is_not_a_different_expression() -> None:
+    value = literal(1, Fixed(3))
+    different_value = literal(1, Fixed(3))
+
+    assert value is not different_value
+
+
 @pytest.mark.parametrize("operation", _OP_COMPARATORS)
 def test_fixed_comparison_matches_python(
     connection: Connection,

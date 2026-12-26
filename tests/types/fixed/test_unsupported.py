@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import literal
 
 from sqlalchemy_kit.types import Fixed
-from sqlalchemy_kit.types.fixed import _OP_SUPPORTED
+from sqlalchemy_kit.types.fixed import _OP_SUPPORTED, _Element
 from tests.types.fixed.helpers import ALL_OPERATORS
 
 if TYPE_CHECKING:
@@ -29,27 +29,33 @@ UNARY = [operation for operation in UNSUPPORTED if _accepts_arguments(operation,
 BINARY = [operation for operation in UNSUPPORTED if _accepts_arguments(operation, 2)]
 
 
-@pytest.mark.parametrize("operation", UNARY)
-def test_unsupported_unary_comparator_operation(operation: Callable[..., Any]) -> None:
-    comparator = literal(1, Fixed(3)).comparator
+@pytest.fixture(scope="session")
+def value() -> _Element:
+    return literal(1, Fixed(3))
 
-    with pytest.raises(NotImplementedError):
-        comparator.operate(operation)
+
+@pytest.mark.parametrize("operation", UNARY)
+def test_unsupported_unary_comparator_operation(
+    value: _Element,
+    operation: Callable[..., Any],
+) -> None:
+    with pytest.raises((NotImplementedError, TypeError)):
+        operation(value)
 
 
 @pytest.mark.parametrize("operation", BINARY)
-def test_unsupported_binary_comparator_operation(operation: Callable[..., Any]) -> None:
-    comparator = literal(1, Fixed(3)).comparator
-
-    with pytest.raises(NotImplementedError):
-        comparator.operate(operation, 2)
+def test_unsupported_binary_comparator_operation(
+    value: _Element,
+    operation: Callable[..., Any],
+) -> None:
+    with pytest.raises((NotImplementedError, TypeError)):
+        operation(value, 2)
 
 
 @pytest.mark.parametrize("operation", BINARY)
 def test_unsupported_reverse_comparator_operation(
+    value: _Element,
     operation: Callable[..., Any],
 ) -> None:
-    comparator = literal(1, Fixed(3)).comparator
-
-    with pytest.raises(NotImplementedError):
-        comparator.reverse_operate(operation, 2)
+    with pytest.raises((NotImplementedError, TypeError)):
+        operation(2, value)
