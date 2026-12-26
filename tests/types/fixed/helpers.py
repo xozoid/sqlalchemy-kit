@@ -30,6 +30,7 @@ RIGHT_VALUES = [
 ]
 RIGHT_PRECISIONS = [None, 2, 3, 4]
 
+ABS = func.abs
 SUM = func.sum
 MIN = func.min
 MAX = func.max
@@ -88,6 +89,7 @@ def python_operation(operation: Callable[..., Any]) -> Callable[..., Any]:
         The matching Python callable, or the original callable if already suitable.
     """
     equivalents: tuple[tuple[object, Callable[..., Any]], ...] = (
+        (ABS, op.abs),
         (fixed_multiply, op.mul),
         (fixed_divide, Decimal.__truediv__),
         (SUM, sum),

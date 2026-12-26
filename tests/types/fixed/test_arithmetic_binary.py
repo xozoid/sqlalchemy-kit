@@ -35,21 +35,15 @@ OPERATORS: list[object] = [
     fixed_divide,
     fixed_multiply,
 ]
-
 OPERANDS = [
     literal(Decimal("2.400"), Fixed(3)),
     Amount3.value,
 ]
 
-UNSUPPORTED_BINARY = [
+UNSUPPORTED = [
     pytest.param(FLOOR_DIVIDE, marks=pytest.mark.xfail),
     pytest.param(op.mod, marks=pytest.mark.xfail),
     pytest.param(POWER, marks=pytest.mark.xfail),
-]
-UNSUPPORTED_UNARY = [
-    pytest.param(op.neg, marks=pytest.mark.xfail),
-    pytest.param(op.pos, marks=pytest.mark.xfail),
-    pytest.param(op.abs, marks=pytest.mark.xfail),
 ]
 
 
@@ -260,7 +254,7 @@ def test_fixed_arithmetic_with_mapped_column(
 
 
 @pytest.mark.parametrize("left", OPERANDS)
-@pytest.mark.parametrize("operation", UNSUPPORTED_BINARY)
+@pytest.mark.parametrize("operation", UNSUPPORTED)
 def test_fixed_unsupported_binary_arithmetic_raises(
     left: object,
     operation: Callable[..., Any],
@@ -270,20 +264,10 @@ def test_fixed_unsupported_binary_arithmetic_raises(
 
 
 @pytest.mark.parametrize("right", OPERANDS)
-@pytest.mark.parametrize("operation", UNSUPPORTED_BINARY)
+@pytest.mark.parametrize("operation", UNSUPPORTED)
 def test_fixed_unsupported_reverse_arithmetic_raises(
     right: object,
     operation: Callable[..., Any],
 ) -> None:
     with pytest.raises(NotImplementedError):
         operation(2, right)
-
-
-@pytest.mark.parametrize("value", OPERANDS)
-@pytest.mark.parametrize("operation", UNSUPPORTED_UNARY)
-def test_fixed_unsupported_unary_arithmetic_raises(
-    value: object,
-    operation: Callable[..., Any],
-) -> None:
-    with pytest.raises(NotImplementedError):
-        operation(value)
