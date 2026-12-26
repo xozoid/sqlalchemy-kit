@@ -98,15 +98,19 @@ class Fixed(TypeDecorator[Decimal]):
     @override
     def process_bind_param(
         self,
-        value: Decimal | None,
+        value: FixedScalar | None,
         dialect: Dialect,
     ) -> int | None:
-        """Scale and truncate a value toward zero.
+        """Scale and truncate a decimal, integer, or decimal string toward zero.
 
         Returns:
             The scaled integer, or None.
         """
-        return None if value is None else _scale_and_truncate(value, self.precision)
+        return (
+            None
+            if value is None
+            else _scale_and_truncate(Decimal(_check_type(value)), self.precision)
+        )
 
     def normalize(self, value: Decimal) -> Decimal:
         """Return the value at the configured precision.

@@ -5,10 +5,10 @@ import shutil
 from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import URL, create_engine
+from sqlalchemy import URL, create_engine, func
 from sqlalchemy.orm import Session
 
 from sqlalchemy_kit.engine import configure_all
@@ -30,9 +30,16 @@ def pytest_make_parametrize_id(
         return val.isoformat()
     if isinstance(val, Iterable | Decimal | Path):
         return str(cast("object", val))
-    if callable(val):
-        name: object = getattr(val, "__name__", None)
+    if isinstance(val, type(func.sum)):
+        try:
+            function: object = cast("Callable[..., Any]", val)()
+        except TypeError:
+            return None
+        name: object = getattr(function, "name", None)
         return name if isinstance(name, str) else None
+    if callable(val):
+        callable_name: object = getattr(val, "__name__", None)
+        return callable_name if isinstance(callable_name, str) else None
     return None
 
 

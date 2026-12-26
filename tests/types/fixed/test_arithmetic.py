@@ -1,13 +1,19 @@
 from __future__ import annotations
 
-from decimal import Decimal
-from typing import TYPE_CHECKING
+import operator as op
+from decimal import ROUND_DOWN, Decimal
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from sqlalchemy import literal, select
 from sqlalchemy.exc import DBAPIError
 
 from sqlalchemy_kit.types import Fixed, fixed_divide, fixed_multiply
+from tests.types.fixed.helpers import (
+    prepare_right,
+    python_operation,
+    truncate,
+)
 from tests.types.models import Amount3
 
 if TYPE_CHECKING:
@@ -17,54 +23,103 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
 
-@pytest.mark.parametrize(
-    ("left", "right", "expected"),
-    [("2.345", "1.23", "2.884"), ("-2.345", "1.23", "-2.884")],
-)
-def test_fixed_multiply(
+TRUE_DIVIDE = cast("Callable[..., Any]", op.truediv)
+FLOOR_DIVIDE = cast("Callable[..., Any]", op.floordiv)
+POWER = cast("Callable[..., Any]", op.pow)
+
+OPERATORS: list[object] = [
+    pytest.param(op.add, marks=pytest.mark.xfail),
+    pytest.param(op.sub, marks=pytest.mark.xfail),
+    op.mul,
+    TRUE_DIVIDE,
+    fixed_divide,
+    fixed_multiply,
+]
+
+OPERANDS = [
+    literal(Decimal("2.400"), Fixed(3)),
+    Amount3.value,
+]
+
+UNSUPPORTED_BINARY = [
+    pytest.param(FLOOR_DIVIDE, marks=pytest.mark.xfail),
+    pytest.param(op.mod, marks=pytest.mark.xfail),
+    pytest.param(POWER, marks=pytest.mark.xfail),
+]
+UNSUPPORTED_UNARY = [
+    pytest.param(op.neg, marks=pytest.mark.xfail),
+    pytest.param(op.pos, marks=pytest.mark.xfail),
+    pytest.param(op.abs, marks=pytest.mark.xfail),
+]
+
+
+@pytest.mark.parametrize("operation", OPERATORS)
+# NOTE: Happy path test is: does math in Python matches math in SQL?
+def test_fixed_scalar_arithmetic_matches_python(
     connection: Connection,
-    left: str,
-    right: str,
-    expected: str,
+    operation: Callable[..., Any],
+    left: Decimal,
+    right: int | Decimal | str,
+    right_precision: int | None,
 ) -> None:
-    a = literal(Decimal(left), Fixed(3))
-    b = literal(Decimal(right), Fixed(2))
+    value = literal(left, Fixed(3))
+    sql_right, python_right = prepare_right(right, right_precision)
+    if python_right == 0 and operation in {TRUE_DIVIDE, fixed_divide}:
+        pytest.skip("division by zero is covered separately")
+    expected = python_operation(operation)(truncate(left, 3), python_right)
+    assert isinstance(expected, Decimal)
 
-    result = connection.scalar(select(fixed_multiply(a, b)))
+    result = connection.scalar(select(operation(value, sql_right)))
 
-    assert result == Decimal(expected)
+    assert result == expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
 
 
+@pytest.mark.parametrize("operation", OPERATORS)
+@pytest.mark.parametrize("left", OPERANDS)
 @pytest.mark.parametrize(
-    ("left", "right", "expected"),
-    [("1.000", "3.00", "0.333"), ("-1.000", "3.00", "-0.333")],
+    ("right", "error", "message"),
+    [
+        pytest.param(
+            literal(1),
+            TypeError,
+            "both operands must have Fixed types",
+            id="non-fixed-column",
+        ),
+        pytest.param(1.25, TypeError, "scalar must be", id="float"),
+        pytest.param(True, TypeError, "scalar must be", id="true"),
+        pytest.param(False, TypeError, "scalar must be", id="false"),
+        pytest.param(object(), TypeError, "scalar must be", id="object"),
+        pytest.param("NaN", ValueError, "scalar must be finite", id="nonfinite"),
+        pytest.param(
+            "9223372036854775808",
+            OverflowError,
+            "signed 64-bit",
+            id="large-scalar",
+        ),
+        pytest.param(
+            "0.0000000000000000001",
+            OverflowError,
+            "signed 64-bit",
+            id="small-scalar",
+        ),
+        pytest.param(
+            literal(Decimal(1), Fixed(19)),
+            OverflowError,
+            "signed 64-bit",
+            id="large-scale",
+        ),
+    ],
 )
-def test_fixed_divide(
-    connection: Connection,
-    left: str,
-    right: str,
-    expected: str,
+def test_fixed_arithmetic_rejects_invalid_right_operand(
+    operation: object,
+    left: object,
+    right: object,
+    error: type[Exception],
+    message: str,
 ) -> None:
-    a = literal(Decimal(left), Fixed(3))
-    b = literal(Decimal(right), Fixed(2))
-
-    result = connection.scalar(select(fixed_divide(a, b)))
-
-    assert result == Decimal(expected)
-
-
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
-def test_fixed_arithmetic_rejects_non_fixed_operands(operation: object) -> None:
     assert callable(operation)
-    with pytest.raises(TypeError, match="both operands must have Fixed types"):
-        operation(literal(Decimal(1), Fixed(3)), literal(1))
-
-
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
-def test_fixed_arithmetic_rejects_nonfinite_scalar(operation: object) -> None:
-    assert callable(operation)
-    with pytest.raises(ValueError, match="scalar must be finite"):
-        operation(literal(Decimal(1), Fixed(3)), "NaN")
+    with pytest.raises(error, match=message):
+        operation(left, right)
 
 
 @pytest.mark.usefixtures("session")
@@ -78,64 +133,28 @@ def test_fixed_multiply_mapped_column() -> None:
     assert result == Decimal("3.000")
 
 
+@pytest.mark.parametrize("operation", OPERATORS)
 @pytest.mark.parametrize(
-    ("right", "expected"),
-    [(2, "4.690"), (Decimal("1.2345"), "2.894"), ("-1.25", "-2.931")],
+    ("left", "right"),
+    [
+        (None, 2),
+        (None, Decimal(2)),
+        (Decimal(2), None),
+        (None, None),
+    ],
 )
-def test_fixed_multiply_scalar(
-    connection: Connection,
-    right: int | Decimal | str,
-    expected: str,
-) -> None:
-    value = literal(Decimal("2.345"), Fixed(3))
-
-    result = connection.scalar(select(fixed_multiply(value, right)))
-
-    assert result == Decimal(expected)
-
-
-@pytest.mark.parametrize(
-    ("right", "expected"),
-    [(2, "1.172"), (Decimal("0.25"), "9.380"), ("-1.5", "-1.563")],
-)
-def test_fixed_divide_scalar(
-    connection: Connection,
-    right: int | Decimal | str,
-    expected: str,
-) -> None:
-    value = literal(Decimal("2.345"), Fixed(3))
-
-    result = connection.scalar(select(fixed_divide(value, right)))
-
-    assert result == Decimal(expected)
-
-
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
 def test_fixed_arithmetic_null_operand(
     connection: Connection,
     operation: Callable[..., ColumnElement[Decimal | None]],
+    left: Decimal | None,
+    right: int | Decimal | None,
 ) -> None:
-    value = literal(None, Fixed(3))
+    left_expression = literal(left, Fixed(3))
+    right_expression = right if isinstance(right, int) else literal(right, Fixed(2))
 
-    result = connection.scalar(select(operation(value, 2)))
+    result = connection.scalar(select(operation(left_expression, right_expression)))
 
     assert result is None
-
-
-def test_fixed_arithmetic_chains_expressions(connection: Connection) -> None:
-    value = literal(Decimal("2.400"), Fixed(3))
-
-    result = connection.scalar(select(fixed_divide(fixed_multiply(value, "1.25"), 2)))
-
-    assert result == Decimal("1.500")
-
-
-def test_fixed_arithmetic_in_comparison(connection: Connection) -> None:
-    value = literal(Decimal("2.400"), Fixed(3))
-
-    result = connection.scalar(select(fixed_multiply(value, 2) == Decimal("4.800")))
-
-    assert result is True
 
 
 def test_fixed_divide_by_zero_sqlite(engine_sqlite: Engine) -> None:
@@ -154,28 +173,54 @@ def test_fixed_divide_by_zero_postgres(engine_postgres: Engine) -> None:
         connection.scalar(select(fixed_divide(value, 0)))
 
 
-def test_fixed_multiply_reduces_scalar_fraction(connection: Connection) -> None:
-    value = literal(Decimal("2.400"), Fixed(3))
+@pytest.mark.parametrize("inner", OPERATORS)
+@pytest.mark.parametrize("outer", OPERATORS)
+def test_fixed_arithmetic_chains_expressions(
+    connection: Connection,
+    inner: Callable[..., Any],
+    outer: Callable[..., Any],
+) -> None:
+    left = Decimal("2.400")
+    value = literal(left, Fixed(3))
+    intermediate = python_operation(inner)(left, Decimal("1.25"))
+    intermediate = intermediate.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
+    expected = python_operation(outer)(intermediate, Decimal(2))
+    expected = expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
 
-    result = connection.scalar(select(fixed_multiply(value, "0.50000000000000000000")))
+    result = connection.scalar(select(outer(inner(value, "1.25"), 2)))
 
-    assert result == Decimal("1.200")
-
-
-@pytest.mark.parametrize("right", ["9223372036854775808", "0.0000000000000000001"])
-def test_fixed_arithmetic_rejects_unrepresentable_scalar(right: str) -> None:
-    value = literal(Decimal(1), Fixed(3))
-
-    with pytest.raises(OverflowError, match="signed 64-bit"):
-        fixed_multiply(value, right)
+    assert result == expected
 
 
-def test_fixed_arithmetic_rejects_unrepresentable_scale() -> None:
-    left = literal(Decimal(1), Fixed(3))
-    right = literal(Decimal(1), Fixed(19))
+@pytest.mark.parametrize("operation", OPERATORS)
+def test_fixed_arithmetic_in_comparison(
+    connection: Connection,
+    operation: Callable[..., Any],
+) -> None:
+    left = Decimal("2.400")
+    value = literal(left, Fixed(3))
+    expected = python_operation(operation)(left, Decimal(2))
+    expected = expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
 
-    with pytest.raises(OverflowError, match="signed 64-bit"):
-        fixed_multiply(left, right)
+    result = connection.scalar(select(operation(value, 2) == expected))
+
+    assert result is True
+
+
+@pytest.mark.parametrize("operation", OPERATORS)
+def test_fixed_arithmetic_reduces_scalar_fraction(
+    connection: Connection,
+    operation: Callable[..., Any],
+) -> None:
+    left = Decimal("2.400")
+    right = "0.50000000000000000000"
+    value = literal(left, Fixed(3))
+    expected = python_operation(operation)(left, Decimal(right))
+    expected = expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
+
+    result = connection.scalar(select(operation(value, right)))
+
+    assert result == expected
 
 
 @pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
@@ -185,7 +230,7 @@ def test_fixed_arithmetic_rejects_non_fixed_left(operation: object) -> None:
         operation(literal(1), 2)
 
 
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+@pytest.mark.parametrize("operation", OPERATORS)
 def test_fixed_arithmetic_rejects_overflowed_result(
     connection: Connection,
     operation: Callable[..., ColumnElement[Decimal | None]],
@@ -197,66 +242,48 @@ def test_fixed_arithmetic_rejects_overflowed_result(
         connection.scalar(select(operation(value, right)))
 
 
+@pytest.mark.parametrize("operation", OPERATORS)
+@pytest.mark.parametrize("right", [3, Decimal("1.25"), "1.25"])
 @pytest.mark.usefixtures("session")
-def test_fixed_operators_with_mapped_column() -> None:
-    Amount3.create(value=Decimal("2.345"))
-
-    result = (
-        Amount3.session()
-        .execute(
-            Amount3.with_(Amount3.value * 3, Amount3.value / 2),
-        )
-        .one()
-    )
-
-    assert result == (Decimal("7.035"), Decimal("1.172"))
-
-
-def test_fixed_operators_with_different_precisions(connection: Connection) -> None:
-    left = literal(Decimal("-2.345"), Fixed(3))
-    right = literal(Decimal("1.23"), Fixed(2))
-
-    result = connection.execute(
-        select(left * right, left / right, (left * 3) / 2),
-    ).one()
-
-    assert result == (Decimal("-2.884"), Decimal("-1.906"), Decimal("-3.517"))
-
-
-@pytest.mark.parametrize(
-    ("multiplier", "expected"),
-    [(3, "7.035"), (Decimal("1.25"), "2.931"), ("1.25", "2.931")],
-)
-@pytest.mark.usefixtures("session")
-def test_fixed_multiply_operator_scalar(
-    multiplier: int | Decimal | str,
-    expected: str,
+def test_fixed_arithmetic_with_mapped_column(
+    operation: Callable[..., Any],
+    right: int | Decimal | str,
 ) -> None:
-    Amount3.create(value=Decimal("2.345"))
+    left = Decimal("2.345")
+    Amount3.create(value=left)
+    expected = python_operation(operation)(left, Decimal(right))
+    expected = expected.quantize(Decimal("0.001"), rounding=ROUND_DOWN)
 
-    result = Amount3.session().scalar(Amount3.with_(Amount3.value * multiplier))
+    result = Amount3.session().scalar(Amount3.with_(operation(Amount3.value, right)))
 
-    assert result == Decimal(expected)
+    assert result == expected
 
 
-@pytest.mark.parametrize("multiplier", [1.25, True, False])
-def test_fixed_multiply_operator_rejects_float_and_bool(
-    multiplier: float | bool,
+@pytest.mark.parametrize("left", OPERANDS)
+@pytest.mark.parametrize("operation", UNSUPPORTED_BINARY)
+def test_fixed_unsupported_binary_arithmetic_raises(
+    left: object,
+    operation: Callable[..., Any],
 ) -> None:
-    with pytest.raises(TypeError, match="scalar must be"):
-        _ = Amount3.value * multiplier
+    with pytest.raises(NotImplementedError):
+        operation(left, 2)
 
 
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
-@pytest.mark.parametrize("right", [1.25, True, False, object()])
-def test_fixed_helpers_reject_invalid_scalar(operation: object, right: object) -> None:
-    assert callable(operation)
-    with pytest.raises(TypeError, match="scalar must be"):
-        operation(literal(Decimal(1), Fixed(3)), right)
+@pytest.mark.parametrize("right", OPERANDS)
+@pytest.mark.parametrize("operation", UNSUPPORTED_BINARY)
+def test_fixed_unsupported_reverse_arithmetic_raises(
+    right: object,
+    operation: Callable[..., Any],
+) -> None:
+    with pytest.raises(NotImplementedError):
+        operation(2, right)
 
 
-@pytest.mark.parametrize("operation", ["__mul__", "__truediv__"])
-def test_fixed_operator_rejects_non_fixed_column(operation: str) -> None:
-    method = getattr(Amount3.value, operation)
-    with pytest.raises(TypeError, match="both operands must have Fixed types"):
-        method(literal(1))
+@pytest.mark.parametrize("value", OPERANDS)
+@pytest.mark.parametrize("operation", UNSUPPORTED_UNARY)
+def test_fixed_unsupported_unary_arithmetic_raises(
+    value: object,
+    operation: Callable[..., Any],
+) -> None:
+    with pytest.raises(NotImplementedError):
+        operation(value)

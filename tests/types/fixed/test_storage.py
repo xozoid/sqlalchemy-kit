@@ -55,6 +55,11 @@ class AmountCustom(Base):
 def decimal_model(
     request: pytest.FixtureRequest,
 ) -> type[Amount3 | Amount6 | Amount9 | AmountDefault | AmountCustom]:
+    """Provide a mapped model with a fixed-point field.
+
+    Returns:
+        A model configured with one of the tested precisions.
+    """
     return request.param
 
 

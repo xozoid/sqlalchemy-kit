@@ -244,10 +244,8 @@ strings.
 ### Fixed-point SQL expressions
 
 `Fixed(3)` stores `2.400` as `2400`. SQL operates on the stored integers. Columns with
-different precisions can't be compared or added directly. A `Decimal` scalar in a
-comparison or arithmetic expression normally binds at the column's precision. An
-ordinary Python `int` may fail to bind in addition because `Fixed` expects a `Decimal`.
-Use `Decimal("1.2")` for a fixed-point amount.
+different precisions can't be compared or added directly. A `Decimal`, integer, or
+decimal string in a comparison binds at the column's precision.
 
 SQLAlchemy may infer an integer result for arithmetic even when the operands are
 fixed-point. Use `type_coerce` to specify the result type when the expression has the
