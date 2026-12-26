@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import literal, select
 
 from sqlalchemy_kit.types import Fixed
-from sqlalchemy_kit.types.fixed import _COMPARATORS
+from sqlalchemy_kit.types.fixed import _OP_COMPARATORS
 from tests.types.fixed.helpers import (
     prepare_right,
     truncate,
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 
-@pytest.mark.parametrize("operation", _COMPARATORS)
+@pytest.mark.parametrize("operation", _OP_COMPARATORS)
 def test_fixed_comparison_matches_python(
     connection: Connection,
     operation: Callable[..., Any],

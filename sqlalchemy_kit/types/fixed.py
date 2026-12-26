@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import operator as op
+import operator
 from decimal import Decimal
 from math import gcd
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
-from sqlalchemy import BigInteger, Float, literal, type_coerce
+from sqlalchemy import BigInteger, Float, func, literal, type_coerce
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.sql import SQLColumnExpression
 from sqlalchemy.sql.elements import ColumnElement
@@ -50,25 +50,40 @@ def _from_scaled(value: int, precision: int) -> Decimal:
     return Decimal((sign, digits, -precision))
 
 
-_COMPARATORS = (
-    op.eq,
-    op.ne,
-    op.lt,
-    op.le,
-    op.gt,
-    op.ge,
+_OP_COMPARATORS = (
+    operator.eq,
+    operator.ne,
+    operator.lt,
+    operator.le,
+    operator.gt,
+    operator.ge,
 )
-_SUPPORTED: frozenset[object] = frozenset(
-    {
-        op.add,
-        op.sub,
-        op.mul,
-        cast("Callable[..., Any]", op.truediv),
-        cast("Callable[..., Any]", op.floordiv),
-        op.mod,
-        op.neg,
-        *_COMPARATORS,
-    },
+_OP_UNARY = (
+    operator.neg,
+    func.abs,
+)
+_OP_BINARY_DIV = (
+    cast("Callable[..., Any]", operator.truediv),
+    cast("Callable[..., Any]", operator.floordiv),
+    operator.mod,
+)
+_OP_BINARY = (
+    operator.add,
+    operator.sub,
+    operator.mul,
+    *_OP_BINARY_DIV,
+)
+_OP_AGGREGATION = (
+    func.sum,
+    func.min,
+    func.max,
+    func.avg,
+)
+_OP_SUPPORTED = (
+    *_OP_BINARY,
+    *_OP_UNARY,
+    *_OP_COMPARATORS,
+    *_OP_AGGREGATION,
 )
 
 
@@ -77,10 +92,10 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
 
     @override
     def operate(self, op: Any, *others: Any, **kwargs: Any) -> Any:
-        if op not in _SUPPORTED:
+        if op not in _OP_SUPPORTED:
             msg = f"Fixed does not support {op.__name__}"
             raise NotImplementedError(msg)
-        if op not in _COMPARATORS or len(others) != 1:
+        if op not in _OP_COMPARATORS or len(others) != 1:
             return super().operate(op, *others, **kwargs)
 
         right_column = others[0]
@@ -107,6 +122,9 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
 
     @override
     def reverse_operate(self, op: Any, other: Any, **kwargs: Any) -> Any:
+        if op not in _OP_SUPPORTED:
+            msg = f"Fixed does not support {op.__name__}"
+            raise NotImplementedError(msg)
         operations = {
             "add": self.__radd__,
             "sub": self.__rsub__,

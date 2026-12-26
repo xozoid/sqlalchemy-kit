@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import Numeric, false, func, literal, select, union_all
 
 from sqlalchemy_kit.types import Fixed
-from sqlalchemy_kit.types.fixed import _AverageResult
+from sqlalchemy_kit.types.fixed import _OP_AGGREGATION, _AverageResult
 from tests.types.fixed.helpers import (
     python_operation,
 )
@@ -17,15 +17,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import Connection, Engine
 
-OPERATORS = [
-    func.sum,
-    func.min,
-    func.max,
-    func.avg,
-]
 
-
-@pytest.mark.parametrize("operation", OPERATORS)
+@pytest.mark.parametrize("operation", _OP_AGGREGATION)
 @pytest.mark.parametrize(
     "amounts",
     [

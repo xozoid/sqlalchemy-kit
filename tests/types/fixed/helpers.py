@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import operator as op
 from decimal import ROUND_DOWN, Decimal
+from inspect import isroutine
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, literal
@@ -12,6 +13,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from sqlalchemy_kit.types.fixed import _Operand
+
+ALL_OPERATORS = [
+    value
+    for name, value in vars(op).items()
+    if not name.startswith("_") and isroutine(value)
+]
 
 LEFT_VALUES = [
     Decimal("2.345_678"),
