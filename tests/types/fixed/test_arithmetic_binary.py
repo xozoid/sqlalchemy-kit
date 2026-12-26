@@ -43,7 +43,7 @@ OPERANDS = [
 ]
 
 UNSUPPORTED = [
-    pytest.param(POWER, marks=pytest.mark.xfail),
+    cast("Callable[..., Any]", op.pow),
 ]
 
 

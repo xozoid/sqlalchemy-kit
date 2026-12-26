@@ -136,6 +136,16 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         scaled = remainder.self_group().op("/")(literal(operands.factor, BigInteger()))
         return type_coerce(scaled, operands.left_type)
 
+    @override
+    def __pow__(self, other: Any) -> _Element:
+        msg = "Fixed exponentiation is not supported"
+        raise NotImplementedError(msg)
+
+    @override
+    def __rpow__(self, other: Any) -> _Element:
+        msg = "Fixed exponentiation is not supported"
+        raise NotImplementedError(msg)
+
 
 class Fixed(TypeDecorator[Decimal]):
     """Store fixed-point decimals as scaled integers with configurable precision.
