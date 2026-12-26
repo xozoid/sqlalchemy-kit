@@ -7,4 +7,9 @@ from sqlalchemy_kit.types.enum import SQLEnum
 from sqlalchemy_kit.types.fixed import Fixed
 from sqlalchemy_kit.types.normalize import NormalizeOnRead
 
-__all__ = ["Fixed", "NormalizeOnRead", "SQLEnum", "UTCDateTime"]
+__all__ = [
+    "Fixed",
+    "NormalizeOnRead",
+    "SQLEnum",
+    "UTCDateTime",
+]
