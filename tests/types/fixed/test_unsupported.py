@@ -4,14 +4,14 @@ from inspect import signature
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import literal
 
-from sqlalchemy_kit.types import Fixed
-from sqlalchemy_kit.types.fixed import _OP_SUPPORTED, _Element
+from sqlalchemy_kit.types.fixed import _OP_SUPPORTED
 from tests.types.fixed.helpers import ALL_OPERATORS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from sqlalchemy_kit.types.fixed import _Element
 
 
 def _accepts_arguments(operation: Callable[..., Any], count: int) -> bool:
@@ -27,11 +27,6 @@ UNSUPPORTED = [
 ]
 UNARY = [operation for operation in UNSUPPORTED if _accepts_arguments(operation, 1)]
 BINARY = [operation for operation in UNSUPPORTED if _accepts_arguments(operation, 2)]
-
-
-@pytest.fixture(scope="session")
-def value() -> _Element:
-    return literal(1, Fixed(3))
 
 
 @pytest.mark.parametrize("operation", UNARY)

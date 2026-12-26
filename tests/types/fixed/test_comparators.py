@@ -4,9 +4,10 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import literal, select
+from sqlalchemy import insert, literal, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from sqlalchemy_kit.types import Fixed
+from sqlalchemy_kit.types import Fixed, NormalizeOnRead
 from sqlalchemy_kit.types.fixed import _OP_COMPARATORS
 from tests.types.fixed.helpers import (
     prepare_right,
@@ -60,3 +61,51 @@ def test_fixed_comparison_binds_scalar(
     result = connection.scalar(select(value > right))
 
     assert result is True
+
+
+class _Base(DeclarativeBase):
+    pass
+
+
+class _ComparisonValues(NormalizeOnRead, _Base):
+    __tablename__ = "fixed_comparison_values"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    low: Mapped[Decimal] = mapped_column(Fixed(3))
+    high: Mapped[Decimal] = mapped_column(Fixed(6))
+
+
+@pytest.fixture
+def low_high(
+    connection: Connection,
+    left: Decimal,
+    right: int | Decimal | str,
+) -> tuple[Decimal, Decimal]:
+    """Store the values and return them at their column precisions.
+
+    Returns:
+        The stored low- and high-precision values.
+    """
+    _Base.metadata.create_all(connection)
+    connection.execute(insert(_ComparisonValues), {"id": 1, "low": left, "high": right})
+    return truncate(left, 3), truncate(Decimal(right), 6)
+
+
+@pytest.mark.parametrize("operation", _OP_COMPARATORS)
+@pytest.mark.parametrize("low_first", [False, True])
+def test_fixed_mapped_columns_compare_across_precisions(
+    connection: Connection,
+    operation: Callable[..., Any],
+    low_high: tuple[Decimal, Decimal],
+    low_first: bool,
+) -> None:
+    python_low, python_high = low_high
+    if low_first:
+        expected = operation(python_low, python_high)
+        stmt = operation(_ComparisonValues.low, _ComparisonValues.high)
+    else:
+        expected = operation(python_high, python_low)
+        stmt = operation(_ComparisonValues.high, _ComparisonValues.low)
+
+    result = connection.scalar(select(stmt))
+
+    assert result == expected

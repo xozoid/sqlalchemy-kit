@@ -51,11 +51,13 @@ types = ["basedpyright==1.40.2", { include-group = "test" }]
 [tool.basedpyright]
 include = ["sqlalchemy_kit", "tests"]
 pythonVersion = "3.12"
-reportPrivateLocalImportUsage = false
-reportPrivateUsage = false
 typeCheckingMode = "strict"
 venv = ".venv"
 venvPath = "."
+
+# Ruff checks private imports and member access; tests allow these intentionally.
+reportPrivateLocalImportUsage = false
+reportPrivateUsage = false
 
 [tool.coverage.report]
 fail_under = 100

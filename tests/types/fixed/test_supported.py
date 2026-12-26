@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy import func, literal, select
+from sqlalchemy.sql import operators as sql_operators
 
 from sqlalchemy_kit.types import Fixed
 from sqlalchemy_kit.types.fixed import (
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sqlalchemy.engine import Connection
+
+    from sqlalchemy_kit.types.fixed import _Element
 
 
 ops: Any = operator
@@ -48,8 +51,12 @@ CASES: list[tuple[Any, str, Decimal | bool]] = [
         )
         if name in vars(operator)
     ),
+    (operator.is_, "result = value is None", False),
     (operator.is_, "result = value is same_value", True),
+    (sql_operators.is_, "result = value.is_(None)", False),
+    (operator.is_not, "result = value is not None", True),
     (operator.is_not, "result = value is not different_value", True),
+    (sql_operators.is_not, "result = value.is_not(None)", True),
     (operator.eq, "result = value == 2", False),
     (operator.ne, "result = value != 2", True),
     (operator.lt, "result = value < 2", True),
@@ -66,6 +73,13 @@ CASES: list[tuple[Any, str, Decimal | bool]] = [
 
 def test_supported_cases_cover_all_operators() -> None:
     assert {operation for operation, _, _ in CASES} == set(_OP_SUPPORTED)
+
+
+def test_explicit_null_comparisons(connection: Connection) -> None:
+    value = literal(None, Fixed(3))
+
+    assert connection.scalar(select(value.is_(None))) is True
+    assert connection.scalar(select(value.is_not(None))) is False
 
 
 @pytest.mark.parametrize(("operation", "statement", "expected"), CASES)
@@ -89,3 +103,34 @@ def test_supported_statement(
         result = connection.scalar(select(result))
 
     assert result == expected
+
+
+@pytest.mark.parametrize("operation", _OP_SUPPORTED)
+def test_supported_reverse_operate_raises_not_implemented(
+    value: _Element,
+    operation: Callable[..., Any],
+) -> None:
+    with pytest.raises(
+        NotImplementedError,
+        match="reverse operator methods are overridden",
+    ):
+        value.comparator.reverse_operate(operation, 2)
+
+
+@pytest.mark.parametrize(
+    ("operation", "name"),
+    [
+        (_OP_ABS, "abs"),
+        (_OP_SUM, "sum"),
+        (_OP_MIN, "min"),
+        (_OP_MAX, "max"),
+        (_OP_AVG, "avg"),
+    ],
+)
+def test_reverse_function_error_names_operation(
+    value: _Element,
+    operation: Callable[..., Any],
+    name: str,
+) -> None:
+    with pytest.raises(NotImplementedError, match=f"Unexpected {name}:"):
+        value.comparator.reverse_operate(operation, 2)

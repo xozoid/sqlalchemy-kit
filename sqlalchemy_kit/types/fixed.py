@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 from sqlalchemy import BigInteger, Float, func, literal, type_coerce
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.sql import SQLColumnExpression
+from sqlalchemy.sql import operators as sql_operators
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import Function, register_function
 from sqlalchemy.types import TypeDecorator
@@ -100,6 +101,8 @@ _OP_SUPPORTED: _Callables = (
     *_OP_AGGREGATION,
     operator.is_,
     operator.is_not,
+    sql_operators.is_,
+    sql_operators.is_not,
     *_OP_IDENTITY_NONE,
     # Python falls back to the corresponding binary operator for in-place arithmetic.
     _operators.iadd,
@@ -123,6 +126,10 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
             return super().operate(op, *others, **kwargs)
 
         right_column = others[0]
+        if not isinstance(right_column, ColumnElement):
+            clause_element = getattr(right_column, "__clause_element__", None)
+            if callable(clause_element):
+                right_column = clause_element()
         if not isinstance(right_column, ColumnElement):
             return super().operate(op, *others, **kwargs)
 
@@ -149,7 +156,8 @@ class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decim
         if op not in _OP_SUPPORTED:
             msg = f"Fixed does not support {op.__name__}"
             raise NotImplementedError(msg)
-        msg = f"Unexpected {op.__name__}: reverse operator methods are overridden"
+        name = op().name if isinstance(op, type(func.abs)) else op.__name__
+        msg = f"Unexpected {name}: reverse operator methods are overridden"
         raise NotImplementedError(msg)
 
     @override
