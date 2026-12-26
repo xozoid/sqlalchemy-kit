@@ -4,7 +4,6 @@ import operator as op
 from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from sqlalchemy import func, literal
 
 from sqlalchemy_kit.types import Fixed
@@ -28,18 +27,6 @@ RIGHT_VALUES = [
     "1.345_678",
 ]
 RIGHT_PRECISIONS = [None, 2, 3, 4]
-
-ABS = func.abs
-SUM = func.sum
-MIN = func.min
-MAX = func.max
-AVG = func.avg
-AGGREGATORS = [
-    SUM,
-    MIN,
-    MAX,
-    pytest.param(AVG, marks=pytest.mark.xfail),
-]
 
 
 def truncate(value: Decimal, precision: int) -> Decimal:
@@ -87,14 +74,13 @@ def python_operation(operation: Callable[..., Any]) -> Callable[..., Any]:
     Returns:
         The matching Python callable, or the original callable if already suitable.
     """
-    equivalents: tuple[tuple[object, Callable[..., Any]], ...] = (
-        (ABS, op.abs),
-        (SUM, sum),
-        (MIN, min),
-        (MAX, max),
-        (AVG, _average),
-    )
-    for sql_operation, python_equivalent in equivalents:
-        if operation is sql_operation:
-            return python_equivalent
+    equivalents: dict[str, Callable[..., Any]] = {
+        "abs": op.abs,
+        "sum": sum,
+        "min": min,
+        "max": max,
+        "avg": _average,
+    }
+    if isinstance(operation, type(func.sum)):
+        return equivalents.get(operation().name, operation)
     return operation

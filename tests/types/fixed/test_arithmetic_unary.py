@@ -4,10 +4,10 @@ import operator as op
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import literal, select
+from sqlalchemy import func, literal, select
 
 from sqlalchemy_kit.types import Fixed
-from tests.types.fixed.helpers import ABS, python_operation, truncate
+from tests.types.fixed.helpers import python_operation, truncate
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 OPERATORS = [
     op.neg,
-    ABS,
+    func.abs,
 ]
 
 UNSUPPORTED = [
@@ -36,7 +36,7 @@ def test_fixed_unary_arithmetic_matches_python(
     value = literal(left, Fixed(3))
 
     expression = operation(value)
-    if operation is ABS:
+    if isinstance(operation, type(func.abs)):
         expression = operation(value, type_=value.type)
     result = connection.scalar(select(expression))
 

@@ -7,10 +7,11 @@ from math import gcd
 from operator import eq, ge, gt, le, lt, ne
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
-from sqlalchemy import BigInteger, literal, type_coerce
+from sqlalchemy import BigInteger, Float, literal, type_coerce
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.sql import SQLColumnExpression
 from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.functions import Function, register_function
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.util import memoized_property
 
@@ -230,6 +231,46 @@ class Fixed(TypeDecorator[Decimal]):
             msg = "Fixed result must be an integer; SQL arithmetic may have overflowed"
             raise TypeError(msg)
         return _from_scaled(int(value), self.precision)
+
+
+class _AverageResult(TypeDecorator[Decimal]):
+    """Convert an average of scaled values without truncating fractions."""
+
+    impl = Float
+    cache_ok = True
+
+    def __init__(self, precision: int) -> None:
+        self.precision = precision
+        super().__init__()
+
+    @override
+    def process_result_value(self, value: object, dialect: Dialect) -> _Nullable:
+        if value is None:
+            return None
+        if not isinstance(value, (int, float, Decimal)):
+            msg = "Fixed average must be numeric"
+            raise TypeError(msg)
+        result = Decimal(str(value))
+        if not result.is_finite():
+            return result
+        sign, digits, exponent = result.as_tuple()
+        return Decimal((sign, digits, cast("int", exponent) - self.precision))
+
+
+class _Average(Function[Any]):
+    """Apply fixed-point scaling to averages when no result type is specified."""
+
+    inherit_cache = True
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__("avg", *cast("Any", args), **cast("Any", kwargs))
+        if kwargs.get("type_") is None:
+            clauses = list(self.clauses)
+            if len(clauses) == 1 and isinstance(clauses[0].type, Fixed):
+                self.type = _AverageResult(clauses[0].type.precision)
+
+
+register_function("avg", _Average)
 
 
 class _FixedOperands(NamedTuple):

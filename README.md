@@ -252,19 +252,20 @@ The following examples assume `Trade.amount` uses `Fixed(3)`.
 ```python
 from decimal import Decimal
 
-from sqlalchemy import Numeric, func
+from sqlalchemy import func
 
 adjusted = Trade.amount + Decimal("1.2")
 doubled = Trade.amount * 2
 total = func.sum(Trade.amount)  # SQLAlchemy retains the Fixed type.
-average_scaled = func.avg(Trade.amount, type_=Numeric())
+average = func.avg(Trade.amount)
 ```
 
-Arithmetic retains the scale of the left operand, as described below. `avg` returns a
-scaled value and may contain fractional stored units. Divide `average_scaled` by
-`Decimal(1000)` in Python after fetching it, handling `None` for an empty result. The
-default `avg` result type depends on the driver, so specify `Numeric()` when a decimal
-result is needed. Avoid coercing a fractional scaled average directly to `Fixed`.
+Arithmetic retains the scale of the left operand, as described below. `func.avg` returns
+a `Decimal` with the stored scale removed, including fractional stored units, or `None`
+for an empty result. SQLite computes averages using floating-point arithmetic, so its
+results can be approximate. An explicit `type_` overrides this conversion and receives
+the average of the stored integers. Importing `Fixed` registers an `avg` function with
+SQLAlchemy globally.
 
 For exact rounding rules beyond truncation toward zero, fetch the values and calculate
 with `Decimal` in Python. Explicit SQL expressions must account for scale, integer

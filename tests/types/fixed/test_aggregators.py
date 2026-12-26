@@ -4,18 +4,27 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from sqlalchemy import literal, select, union_all
+from sqlalchemy import func, literal, select, union_all
 
 from sqlalchemy_kit.types import Fixed
-from tests.types.fixed.helpers import AGGREGATORS, python_operation
+from tests.types.fixed.helpers import (
+    python_operation,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sqlalchemy.engine import Connection
 
+OPERATORS = [
+    func.sum,
+    func.min,
+    func.max,
+    func.avg,
+]
 
-@pytest.mark.parametrize("operation", AGGREGATORS)
+
+@pytest.mark.parametrize("operation", OPERATORS)
 @pytest.mark.parametrize(
     "amounts",
     [
