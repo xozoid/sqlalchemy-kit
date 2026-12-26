@@ -278,16 +278,19 @@ For exact rounding rules beyond truncation toward zero, fetch the values and cal
 with `Decimal` in Python. Explicit SQL expressions must account for scale, integer
 overflow, and the database's numeric behavior.
 
-For a prototype of SQL arithmetic on SQLite and PostgreSQL,
-`fixed_multiply(left, right)` and `fixed_divide(left, right)` accept a `Fixed`
-expression on the left and a `Fixed` expression, integer, `Decimal`, or decimal string
-on the right. Expressions can have different precisions. They return a `Fixed`
-expression at the precision of the left operand, truncating toward zero. Scalar values
-retain their full precision. The intermediate integer multiplication must fit in a
-signed 64-bit integer; SQLite may otherwise use floating point and lose precision, while
-PostgreSQL raises an overflow error. Division by zero follows the database behavior
-(SQLite returns NULL; PostgreSQL raises an error). These helpers don't change the
-behavior of the `*` and `/` operators.
+For SQL arithmetic on SQLite and PostgreSQL, `fixed_multiply(left, right)` and
+`fixed_divide(left, right)` accept a `Fixed` expression on the left and a `Fixed`
+expression, integer, `Decimal`, or decimal string on the right. Expressions can have
+different precisions. They return a `Fixed` expression at the precision of the left
+operand, truncating toward zero. Scalar values retain their full precision and are
+reduced before use. Scalar values or scale factors outside the signed 64-bit integer
+range are rejected. Intermediate integer arithmetic must fit in a signed 64-bit integer.
+PostgreSQL raises an overflow error; SQLite can promote an overflowing intermediate to
+floating point. Fetching a `Fixed` result rejects floating-point values, but SQL
+filters, updates, and casts can use an overflowed value before fetching it. Ensure
+intermediates fit before executing the expression. Division by zero follows the database
+behavior (SQLite returns NULL; PostgreSQL raises an error). These helpers don't change
+the behavior of the `*` and `/` operators.
 
 ```python
 from sqlalchemy_kit.types import fixed_divide, fixed_multiply

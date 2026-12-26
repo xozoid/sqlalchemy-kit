@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from math import gcd
 from typing import TYPE_CHECKING, NamedTuple, cast, override
 
 from sqlalchemy import BigInteger, literal, type_coerce
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
 DEFAULT_PRECISION = 6
+_BIGINT_MIN = -(2**63)
+_BIGINT_MAX = 2**63 - 1
 
 
 def _scale_and_truncate(value: Decimal, precision: int) -> int:
@@ -81,15 +84,23 @@ class Fixed(TypeDecorator[Decimal]):
     @override
     def process_result_value(
         self,
-        value: int | None,
+        value: object,
         dialect: Dialect,
     ) -> Decimal | None:
         """Convert a scaled integer back to a decimal.
 
         Returns:
             The decimal value, or None.
+
+        Raises:
+            TypeError: If the database returns a non-integer numeric type.
         """
-        return None if value is None else _from_scaled(value, self.precision)
+        if value is None:
+            return None
+        if not isinstance(value, (int, Decimal)):
+            msg = "Fixed result must be an integer; SQL arithmetic may have overflowed"
+            raise TypeError(msg)
+        return _from_scaled(int(value), self.precision)
 
 
 class _FixedOperands(NamedTuple):
@@ -104,7 +115,9 @@ def fixed_multiply(
     left: SQLColumnExpression[Decimal | None],
     right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
 ) -> ColumnElement[Decimal | None]:
-    """Multiply fixed-point expressions, retaining the left operand's precision.
+    """Multiply fixed-point expressions at the left operand's precision.
+
+    Intermediate integer arithmetic must fit in a signed 64-bit integer.
 
     Returns:
         A fixed-point expression truncated toward zero.
@@ -122,7 +135,10 @@ def fixed_divide(
     left: SQLColumnExpression[Decimal | None],
     right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
 ) -> ColumnElement[Decimal | None]:
-    """Divide fixed-point expressions, retaining the left operand's precision.
+    """Divide fixed-point expressions at the left operand's precision.
+
+    Intermediate integer arithmetic must fit in a signed 64-bit integer. Division
+    by zero follows the database's behavior.
 
     Returns:
         A fixed-point expression truncated toward zero.
@@ -149,15 +165,26 @@ def _fixed_operands(
         if not isinstance(right_type, Fixed):
             msg = "both operands must have Fixed types"
             raise TypeError(msg)
+        _check_bigint(right_type.factor)
         return _FixedOperands(left_type, right_value, right_type.factor)
 
     value = Decimal(right)
     if not value.is_finite():
         msg = "scalar must be finite"
         raise ValueError(msg)
-    if value == int(value):
-        return _FixedOperands(left_type, literal(int(value), BigInteger()), 1)
     exponent = cast("int", value.as_tuple().exponent)
-    right_type = Fixed(max(1, -exponent))
-    right_value = sql_cast(literal(value, right_type), BigInteger())
-    return _FixedOperands(left_type, right_value, right_type.factor)
+    precision = max(0, -exponent)
+    numerator = _scale_and_truncate(value, precision)
+    factor = 10**precision
+    divisor = gcd(numerator, factor)
+    numerator //= divisor
+    factor //= divisor
+    _check_bigint(numerator)
+    _check_bigint(factor)
+    return _FixedOperands(left_type, literal(numerator, BigInteger()), factor)
+
+
+def _check_bigint(value: int) -> None:
+    if not _BIGINT_MIN <= value <= _BIGINT_MAX:
+        msg = "SQL arithmetic operand exceeds the signed 64-bit integer range"
+        raise OverflowError(msg)

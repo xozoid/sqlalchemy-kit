@@ -15,7 +15,7 @@ from sqlalchemy import (
     union_all,
     update,
 )
-from sqlalchemy.exc import DataError, StatementError
+from sqlalchemy.exc import DataError, DBAPIError, StatementError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from sqlalchemy_kit import col0
@@ -24,7 +24,10 @@ from tests.models import Base
 from tests.types.models import Amount3
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.engine import Connection, Engine
+    from sqlalchemy.sql.elements import ColumnElement
 
 
 Decimal6 = Annotated[Decimal, mapped_column(Fixed(precision=6))]
@@ -452,3 +455,90 @@ def test_fixed_divide_scalar(
     result = connection.scalar(select(fixed_divide(value, right)))
 
     assert result == Decimal(expected)
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+def test_fixed_arithmetic_null_operand(
+    connection: Connection,
+    operation: Callable[..., ColumnElement[Decimal | None]],
+) -> None:
+    value = literal(None, Fixed(3))
+
+    result = connection.scalar(select(operation(value, 2)))
+
+    assert result is None
+
+
+def test_fixed_arithmetic_chains_expressions(connection: Connection) -> None:
+    value = literal(Decimal("2.400"), Fixed(3))
+
+    result = connection.scalar(select(fixed_divide(fixed_multiply(value, "1.25"), 2)))
+
+    assert result == Decimal("1.500")
+
+
+def test_fixed_arithmetic_in_comparison(connection: Connection) -> None:
+    value = literal(Decimal("2.400"), Fixed(3))
+
+    result = connection.scalar(select(fixed_multiply(value, 2) == Decimal("4.800")))
+
+    assert result is True
+
+
+def test_fixed_divide_by_zero_sqlite(engine_sqlite: Engine) -> None:
+    value = literal(Decimal(1), Fixed(3))
+
+    with engine_sqlite.connect() as connection:
+        result = connection.scalar(select(fixed_divide(value, 0)))
+
+    assert result is None
+
+
+def test_fixed_divide_by_zero_postgres(engine_postgres: Engine) -> None:
+    value = literal(Decimal(1), Fixed(3))
+
+    with engine_postgres.connect() as connection, pytest.raises(DBAPIError):
+        connection.scalar(select(fixed_divide(value, 0)))
+
+
+def test_fixed_multiply_reduces_scalar_fraction(connection: Connection) -> None:
+    value = literal(Decimal("2.400"), Fixed(3))
+
+    result = connection.scalar(select(fixed_multiply(value, "0.50000000000000000000")))
+
+    assert result == Decimal("1.200")
+
+
+@pytest.mark.parametrize("right", ["9223372036854775808", "0.0000000000000000001"])
+def test_fixed_arithmetic_rejects_unrepresentable_scalar(right: str) -> None:
+    value = literal(Decimal(1), Fixed(3))
+
+    with pytest.raises(OverflowError, match="signed 64-bit"):
+        fixed_multiply(value, right)
+
+
+def test_fixed_arithmetic_rejects_unrepresentable_scale() -> None:
+    left = literal(Decimal(1), Fixed(3))
+    right = literal(Decimal(1), Fixed(19))
+
+    with pytest.raises(OverflowError, match="signed 64-bit"):
+        fixed_multiply(left, right)
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+def test_fixed_arithmetic_rejects_non_fixed_left(operation: object) -> None:
+    assert callable(operation)
+    with pytest.raises(TypeError, match="both operands"):
+        operation(literal(1), 2)
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+def test_fixed_arithmetic_rejects_overflowed_result(
+    connection: Connection,
+    operation: Callable[..., ColumnElement[Decimal | None]],
+) -> None:
+    value = literal(Decimal(10_000_000), Fixed(6))
+    right = literal(Decimal(10_000_000), Fixed(6))
+
+    with pytest.raises((TypeError, DBAPIError)):
+        connection.scalar(select(operation(value, right)))
