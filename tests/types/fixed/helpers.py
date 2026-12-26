@@ -8,12 +8,11 @@ import pytest
 from sqlalchemy import func, literal
 
 from sqlalchemy_kit.types import Fixed
-from sqlalchemy_kit.types.fixed import fixed_divide, fixed_multiply
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from sqlalchemy_kit.types.fixed import FixedOperand
+    from sqlalchemy_kit.types.fixed import _Operand
 
 LEFT_VALUES = [
     Decimal("2.345_678"),
@@ -57,7 +56,7 @@ def prepare_right(
     precision: int | None,
     *,
     scalar_precision: int | None = None,
-) -> tuple[FixedOperand, Decimal]:
+) -> tuple[_Operand, Decimal]:
     """Prepare matching SQL and Python right operands.
 
     Returns:
@@ -90,8 +89,6 @@ def python_operation(operation: Callable[..., Any]) -> Callable[..., Any]:
     """
     equivalents: tuple[tuple[object, Callable[..., Any]], ...] = (
         (ABS, op.abs),
-        (fixed_multiply, op.mul),
-        (fixed_divide, Decimal.__truediv__),
         (SUM, sum),
         (MIN, min),
         (MAX, max),

@@ -247,53 +247,46 @@ strings.
 different precisions can't be compared or added directly. A `Decimal`, integer, or
 decimal string in a comparison binds at the column's precision.
 
-SQLAlchemy may infer an integer result for arithmetic even when the operands are
-fixed-point. Use `type_coerce` to specify the result type when the expression has the
-original scale. The following examples assume `Trade.amount` uses `Fixed(3)`.
+The following examples assume `Trade.amount` uses `Fixed(3)`.
 
 ```python
 from decimal import Decimal
 
-from sqlalchemy import Numeric, func, type_coerce
-from sqlalchemy_kit.types import Fixed
+from sqlalchemy import Numeric, func
 
-adjusted = type_coerce(Trade.amount + Decimal("1.2"), Fixed(3))
+adjusted = Trade.amount + Decimal("1.2")
 doubled = Trade.amount * 2
 total = func.sum(Trade.amount)  # SQLAlchemy retains the Fixed type.
 average_scaled = func.avg(Trade.amount, type_=Numeric())
 ```
 
-Multiplication and division retain the scale of the left operand, as described below.
-`avg` returns a scaled value and may contain fractional stored units. Divide
-`average_scaled` by `Decimal(1000)` in Python after fetching it, handling `None` for an
-empty result. The default `avg` result type depends on the driver, so specify
-`Numeric()` when a decimal result is needed. Avoid coercing a fractional scaled average
-directly to `Fixed`.
+Arithmetic retains the scale of the left operand, as described below. `avg` returns a
+scaled value and may contain fractional stored units. Divide `average_scaled` by
+`Decimal(1000)` in Python after fetching it, handling `None` for an empty result. The
+default `avg` result type depends on the driver, so specify `Numeric()` when a decimal
+result is needed. Avoid coercing a fractional scaled average directly to `Fixed`.
 
 For exact rounding rules beyond truncation toward zero, fetch the values and calculate
 with `Decimal` in Python. Explicit SQL expressions must account for scale, integer
 overflow, and the database's numeric behavior.
 
-For SQL arithmetic on SQLite and PostgreSQL, `fixed_multiply(left, right)` and
-`fixed_divide(left, right)` accept a `Fixed` expression on the left and a `Fixed`
-expression, integer, `Decimal`, or decimal string on the right; floats and booleans are
-rejected. Expressions can have different precisions. They return a `Fixed` expression at
-the precision of the left operand, truncating toward zero. Scalar values retain their
-full precision and are reduced before use. Scalar values or scale factors outside the
-signed 64-bit integer range are rejected. Intermediate integer arithmetic must fit in a
-signed 64-bit integer. PostgreSQL raises an overflow error; SQLite can promote an
-overflowing intermediate to floating point. Fetching a `Fixed` result rejects
-floating-point values, but SQL filters, updates, and casts can use an overflowed value
-before fetching it. Ensure intermediates fit before executing the expression. Division
-by zero follows the database behavior (SQLite returns NULL; PostgreSQL raises an error).
-The `*` and `/` operators on a `Fixed` expression use the same rules as these helpers.
+For SQL arithmetic on SQLite and PostgreSQL, `+`, `-`, `*`, and `/` accept a `Fixed`
+expression on the left and a `Fixed` expression, integer, `Decimal`, or decimal string
+on the right; floats and booleans are rejected. Expressions can have different
+precisions. They return a `Fixed` expression at the precision of the left operand,
+truncating toward zero. Scalar values retain their full precision and are reduced before
+use. Scalar values or scale factors outside the signed 64-bit integer range are
+rejected. Intermediate integer arithmetic must fit in a signed 64-bit integer.
+PostgreSQL raises an overflow error; SQLite can promote an overflowing intermediate to
+floating point. Fetching a `Fixed` result rejects floating-point values, but SQL
+filters, updates, and casts can use an overflowed value before fetching it. Ensure
+intermediates fit before executing the expression. Division by zero follows the database
+behavior (SQLite returns NULL; PostgreSQL raises an error).
 
 ```python
-from sqlalchemy_kit.types import fixed_divide, fixed_multiply
-
 rate = "1.25"
-adjusted = fixed_multiply(Trade.amount, rate)
-ratio = fixed_divide(Trade.amount, rate)
+adjusted = Trade.amount * rate
+ratio = Trade.amount / rate
 tripled = Trade.with_(Trade.amount * 3)
 ```
 

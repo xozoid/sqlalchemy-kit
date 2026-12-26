@@ -21,12 +21,14 @@ DEFAULT_PRECISION = 6
 _BIGINT_MIN = -(2**63)
 _BIGINT_MAX = 2**63 - 1
 
-type FixedColumn = SQLColumnExpression[Decimal | None]
-type FixedScalar = int | Decimal | str
-type FixedOperand = FixedColumn | FixedScalar
+type _Nullable = Decimal | None
+type _Element = ColumnElement[_Nullable]
+type _Column = SQLColumnExpression[_Nullable]
+type _Scalar = int | Decimal | str
+type _Operand = _Column | _Scalar
 
 
-def _check_type(value: object) -> FixedScalar:
+def _check_type(value: object) -> _Scalar:
     if not isinstance(value, bool) and isinstance(value, (int, Decimal, str)):
         return value
     msg = "scalar must be an integer, Decimal, or decimal string"
@@ -45,64 +47,81 @@ def _from_scaled(value: int, precision: int) -> Decimal:
     return Decimal((sign, digits, -precision))
 
 
+class _Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decimal]):
+    """Apply fixed-point scaling to SQL arithmetic operators."""
+
+    @override
+    def operate(self, op: Any, *others: Any, **kwargs: Any) -> Any:
+        if op not in {eq, ne, lt, le, gt, ge} or len(others) != 1:
+            return super().operate(op, *others, **kwargs)
+
+        right_column = others[0]
+        if not isinstance(right_column, ColumnElement):
+            return super().operate(op, *others, **kwargs)
+
+        right_column = cast("ColumnElement[Any]", right_column)
+        left_type = self.expr.type
+        right_type = right_column.type
+        if (
+            not isinstance(left_type, Fixed)
+            or not isinstance(right_type, Fixed)
+            or left_type.precision == right_type.precision
+        ):
+            return super().operate(op, *others, **kwargs)
+
+        left = sql_cast(self.expr, BigInteger())
+        right = sql_cast(right_column, BigInteger())
+        if left_type.precision < right_type.precision:
+            left *= right_type.factor // left_type.factor
+        else:
+            right *= left_type.factor // right_type.factor
+        return op(left, right, **kwargs)
+
+    @override
+    def __add__(self, other: Any) -> _Element:
+        return _fixed_add_sub(self.expr, other, subtract=False)
+
+    @override
+    def __sub__(self, other: Any) -> _Element:
+        return _fixed_add_sub(self.expr, other, subtract=True)
+
+    @override
+    def __mul__(self, right: Any) -> _Element:
+        left = self.expr
+        operands = _fixed_operands(left, right)
+        product = sql_cast(left, BigInteger()) * operands.right_value
+        if operands.factor == 1:
+            return type_coerce(product, operands.left_type)
+        # Integer division avoids SQLAlchemy's true-division conversion to numeric.
+        scaled = product.op("/")(literal(operands.factor, BigInteger()))
+        return type_coerce(scaled, operands.left_type)
+
+    @override
+    def __truediv__(self, right: Any) -> _Element:
+        left = self.expr
+        operands = _fixed_operands(left, right)
+        numerator = sql_cast(left, BigInteger())
+        if operands.factor != 1:
+            numerator *= literal(operands.factor, BigInteger())
+        scaled = numerator.op("/")(operands.right_value)
+        return type_coerce(scaled, operands.left_type)
+
+
 class Fixed(TypeDecorator[Decimal]):
     """Store fixed-point decimals as scaled integers with configurable precision.
 
-    Comparisons across precisions scale integers and must fit in signed 64-bit range.
+    Comparisons across precisions and arithmetic scale integers; intermediate values
+    must fit in the signed 64-bit range.
     """
 
     impl = BigInteger
     cache_ok = True
 
-    class Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decimal]):
-        """Apply fixed-point scaling to SQL arithmetic operators."""
-
-        @override
-        def operate(self, op: Any, *others: Any, **kwargs: Any) -> Any:
-            if op not in {eq, ne, lt, le, gt, ge} or len(others) != 1:
-                return super().operate(op, *others, **kwargs)
-
-            right_column = others[0]
-            if not isinstance(right_column, ColumnElement):
-                return super().operate(op, *others, **kwargs)
-
-            right_column = cast("ColumnElement[Any]", right_column)
-            left_type = self.expr.type
-            right_type = right_column.type
-            if (
-                not isinstance(left_type, Fixed)
-                or not isinstance(right_type, Fixed)
-                or left_type.precision == right_type.precision
-            ):
-                return super().operate(op, *others, **kwargs)
-
-            left = sql_cast(self.expr, BigInteger())
-            right = sql_cast(right_column, BigInteger())
-            if left_type.precision < right_type.precision:
-                left *= right_type.factor // left_type.factor
-            else:
-                right *= left_type.factor // right_type.factor
-            return op(left, right, **kwargs)
-
-        @override
-        def __mul__(self, other: Any) -> ColumnElement[Decimal | None]:
-            return fixed_multiply(
-                self.expr,
-                other,
-            )
-
-        @override
-        def __truediv__(self, other: Any) -> ColumnElement[Decimal | None]:
-            return fixed_divide(
-                self.expr,
-                other,
-            )
-
     @memoized_property
     @override
-    def comparator_factory(self) -> type[Comparator]:
+    def comparator_factory(self) -> type[_Comparator]:
         """Return the comparator for fixed-point SQL expressions."""
-        return self.Comparator
+        return _Comparator
 
     def __init__(self, precision: int = DEFAULT_PRECISION) -> None:
         """Set the number of fractional decimal places.
@@ -129,7 +148,7 @@ class Fixed(TypeDecorator[Decimal]):
     @override
     def process_bind_param(
         self,
-        value: FixedScalar | None,
+        value: _Scalar | None,
         dialect: Dialect,
     ) -> int | None:
         """Scale and truncate a decimal, integer, or decimal string toward zero.
@@ -156,7 +175,7 @@ class Fixed(TypeDecorator[Decimal]):
         self,
         value: object,
         dialect: Dialect,
-    ) -> Decimal | None:
+    ) -> _Nullable:
         """Convert a scaled integer back to a decimal.
 
         Returns:
@@ -181,49 +200,26 @@ class _FixedOperands(NamedTuple):
     factor: int
 
 
-def fixed_multiply(
-    left: FixedColumn,
-    right: FixedOperand,
-) -> ColumnElement[Decimal | None]:
-    """Multiply fixed-point expressions at the left operand's precision.
-
-    Intermediate integer arithmetic must fit in a signed 64-bit integer.
-
-    Returns:
-        A fixed-point expression truncated toward zero.
-    """
+def _fixed_add_sub(
+    left: _Column,
+    right: _Operand,
+    *,
+    subtract: bool,
+) -> _Element:
     operands = _fixed_operands(left, right)
-    product = sql_cast(left, BigInteger()) * operands.right_value
-    if operands.factor == 1:
-        return type_coerce(product, operands.left_type)
-    # Integer division avoids SQLAlchemy's true-division conversion to numeric.
-    scaled = product.op("/")(literal(operands.factor, BigInteger()))
-    return type_coerce(scaled, operands.left_type)
-
-
-def fixed_divide(
-    left: FixedColumn,
-    right: FixedOperand,
-) -> ColumnElement[Decimal | None]:
-    """Divide fixed-point expressions at the left operand's precision.
-
-    Intermediate integer arithmetic must fit in a signed 64-bit integer. Division
-    by zero follows the database's behavior.
-
-    Returns:
-        A fixed-point expression truncated toward zero.
-    """
-    operands = _fixed_operands(left, right)
-    numerator = sql_cast(left, BigInteger())
-    if operands.factor != 1:
-        numerator *= literal(operands.factor, BigInteger())
-    scaled = numerator.op("/")(operands.right_value)
+    left_scaled = sql_cast(left, BigInteger()) * literal(operands.factor, BigInteger())
+    right_scaled = operands.right_value * literal(
+        operands.left_type.factor,
+        BigInteger(),
+    )
+    numerator = left_scaled - right_scaled if subtract else left_scaled + right_scaled
+    scaled = numerator.self_group().op("/")(literal(operands.factor, BigInteger()))
     return type_coerce(scaled, operands.left_type)
 
 
 def _fixed_operands(
-    left: FixedColumn,
-    right: FixedOperand,
+    left: _Column,
+    right: _Operand,
 ) -> _FixedOperands:
     left_type = sql_cast(left, BigInteger()).clause.type
     if not isinstance(left_type, Fixed):

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import literal, select
 from sqlalchemy.exc import DBAPIError
 
-from sqlalchemy_kit.types import Fixed, fixed_divide, fixed_multiply
+from sqlalchemy_kit.types import Fixed
 from tests.types.fixed.helpers import (
     prepare_right,
     python_operation,
@@ -28,12 +28,10 @@ FLOOR_DIVIDE = cast("Callable[..., Any]", op.floordiv)
 POWER = cast("Callable[..., Any]", op.pow)
 
 OPERATORS: list[object] = [
-    pytest.param(op.add, marks=pytest.mark.xfail),
-    pytest.param(op.sub, marks=pytest.mark.xfail),
+    op.add,
+    op.sub,
     op.mul,
     TRUE_DIVIDE,
-    fixed_divide,
-    fixed_multiply,
 ]
 OPERANDS = [
     literal(Decimal("2.400"), Fixed(3)),
@@ -58,7 +56,7 @@ def test_fixed_scalar_arithmetic_matches_python(
 ) -> None:
     value = literal(left, Fixed(3))
     sql_right, python_right = prepare_right(right, right_precision)
-    if python_right == 0 and operation in {TRUE_DIVIDE, fixed_divide}:
+    if python_right == 0 and operation is TRUE_DIVIDE:
         pytest.skip("division by zero is covered separately")
     expected = python_operation(operation)(truncate(left, 3), python_right)
     assert isinstance(expected, Decimal)
@@ -121,7 +119,7 @@ def test_fixed_multiply_mapped_column() -> None:
     Amount3.create(value=Decimal("2.400"))
 
     result = Amount3.session().scalar(
-        select(fixed_multiply(Amount3.value, literal(Decimal("1.25"), Fixed(2)))),
+        select(Amount3.value * literal(Decimal("1.25"), Fixed(2))),
     )
 
     assert result == Decimal("3.000")
@@ -155,7 +153,7 @@ def test_fixed_divide_by_zero_sqlite(engine_sqlite: Engine) -> None:
     value = literal(Decimal(1), Fixed(3))
 
     with engine_sqlite.connect() as connection:
-        result = connection.scalar(select(fixed_divide(value, 0)))
+        result = connection.scalar(select(value / 0))
 
     assert result is None
 
@@ -164,7 +162,7 @@ def test_fixed_divide_by_zero_postgres(engine_postgres: Engine) -> None:
     value = literal(Decimal(1), Fixed(3))
 
     with engine_postgres.connect() as connection, pytest.raises(DBAPIError):
-        connection.scalar(select(fixed_divide(value, 0)))
+        connection.scalar(select(value / 0))
 
 
 @pytest.mark.parametrize("inner", OPERATORS)
@@ -215,13 +213,6 @@ def test_fixed_arithmetic_reduces_scalar_fraction(
     result = connection.scalar(select(operation(value, right)))
 
     assert result == expected
-
-
-@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
-def test_fixed_arithmetic_rejects_non_fixed_left(operation: object) -> None:
-    assert callable(operation)
-    with pytest.raises(TypeError, match="both operands"):
-        operation(literal(1), 2)
 
 
 @pytest.mark.parametrize("operation", OPERATORS)
