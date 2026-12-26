@@ -4,20 +4,32 @@ from __future__ import annotations
 
 from decimal import Decimal
 from math import gcd
-from typing import TYPE_CHECKING, NamedTuple, cast, override
+from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
 from sqlalchemy import BigInteger, literal, type_coerce
 from sqlalchemy import cast as sql_cast
+from sqlalchemy.sql import SQLColumnExpression
 from sqlalchemy.types import TypeDecorator
+from sqlalchemy.util import memoized_property
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
-    from sqlalchemy.sql import SQLColumnExpression
     from sqlalchemy.sql.elements import ColumnElement
 
 DEFAULT_PRECISION = 6
 _BIGINT_MIN = -(2**63)
 _BIGINT_MAX = 2**63 - 1
+
+type FixedColumn = SQLColumnExpression[Decimal | None]
+type FixedScalar = int | Decimal | str
+type FixedOperand = FixedColumn | FixedScalar
+
+
+def _check_type(value: object) -> FixedScalar:
+    if not isinstance(value, bool) and isinstance(value, (int, Decimal, str)):
+        return value
+    msg = "scalar must be an integer, Decimal, or decimal string"
+    raise TypeError(msg)
 
 
 def _scale_and_truncate(value: Decimal, precision: int) -> int:
@@ -37,6 +49,29 @@ class Fixed(TypeDecorator[Decimal]):
 
     impl = BigInteger
     cache_ok = True
+
+    class Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decimal]):
+        """Apply fixed-point scaling to SQL arithmetic operators."""
+
+        @override
+        def __mul__(self, other: Any) -> ColumnElement[Decimal | None]:
+            return fixed_multiply(
+                self.expr,
+                other,
+            )
+
+        @override
+        def __truediv__(self, other: Any) -> ColumnElement[Decimal | None]:
+            return fixed_divide(
+                self.expr,
+                other,
+            )
+
+    @memoized_property
+    @override
+    def comparator_factory(self) -> type[Comparator]:
+        """Return the comparator for fixed-point SQL expressions."""
+        return self.Comparator
 
     def __init__(self, precision: int = DEFAULT_PRECISION) -> None:
         """Set the number of fractional decimal places.
@@ -112,8 +147,8 @@ class _FixedOperands(NamedTuple):
 
 
 def fixed_multiply(
-    left: SQLColumnExpression[Decimal | None],
-    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+    left: FixedColumn,
+    right: FixedOperand,
 ) -> ColumnElement[Decimal | None]:
     """Multiply fixed-point expressions at the left operand's precision.
 
@@ -132,8 +167,8 @@ def fixed_multiply(
 
 
 def fixed_divide(
-    left: SQLColumnExpression[Decimal | None],
-    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+    left: FixedColumn,
+    right: FixedOperand,
 ) -> ColumnElement[Decimal | None]:
     """Divide fixed-point expressions at the left operand's precision.
 
@@ -152,14 +187,14 @@ def fixed_divide(
 
 
 def _fixed_operands(
-    left: SQLColumnExpression[Decimal | None],
-    right: SQLColumnExpression[Decimal | None] | int | Decimal | str,
+    left: FixedColumn,
+    right: FixedOperand,
 ) -> _FixedOperands:
     left_type = sql_cast(left, BigInteger()).clause.type
     if not isinstance(left_type, Fixed):
         msg = "both operands must have Fixed types"
         raise TypeError(msg)
-    if not isinstance(right, (int, Decimal, str)):
+    if isinstance(right, SQLColumnExpression):
         right_value = sql_cast(right, BigInteger())
         right_type = right_value.clause.type
         if not isinstance(right_type, Fixed):
@@ -168,7 +203,7 @@ def _fixed_operands(
         _check_bigint(right_type.factor)
         return _FixedOperands(left_type, right_value, right_type.factor)
 
-    value = Decimal(right)
+    value = Decimal(_check_type(right))
     if not value.is_finite():
         msg = "scalar must be finite"
         raise ValueError(msg)

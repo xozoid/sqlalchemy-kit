@@ -283,13 +283,15 @@ def test_decimal_rejects_nonfinite_value() -> None:
         _ = instance.value
 
 
-def test_fixed_sql_multiplication_uses_scaled_integers(connection: Connection) -> None:
+def test_fixed_sql_multiplication_returns_scaled_integer(
+    connection: Connection,
+) -> None:
     left = literal(Decimal(2), type_=Fixed(precision=3))
     right = literal(Decimal(3), type_=Fixed(precision=3))
 
     result = connection.scalar(select(cast(left * right, BigInteger)))
 
-    assert result == 6_000_000
+    assert result == 6_000
 
 
 def test_fixed_sql_comparison_requires_matching_precision(
@@ -330,7 +332,9 @@ def test_fixed_sql_multiplication_by_raw_integer(connection: Connection) -> None
     value = literal(Decimal("2.4"), type_=Fixed(precision=3))
     multiplier = literal(2, type_=BigInteger())
 
-    result = connection.scalar(select(type_coerce(value * multiplier, Fixed(3))))
+    result = connection.scalar(
+        select(type_coerce(cast(value, BigInteger) * multiplier, Fixed(3))),
+    )
 
     assert result == Decimal("4.800")
 
@@ -542,3 +546,68 @@ def test_fixed_arithmetic_rejects_overflowed_result(
 
     with pytest.raises((TypeError, DBAPIError)):
         connection.scalar(select(operation(value, right)))
+
+
+@pytest.mark.usefixtures("session")
+def test_fixed_operators_with_mapped_column() -> None:
+    Amount3.create(value=Decimal("2.345"))
+
+    result = (
+        Amount3.session()
+        .execute(
+            Amount3.with_(Amount3.value * 3, Amount3.value / 2),
+        )
+        .one()
+    )
+
+    assert result == (Decimal("7.035"), Decimal("1.172"))
+
+
+def test_fixed_operators_with_different_precisions(connection: Connection) -> None:
+    left = literal(Decimal("-2.345"), Fixed(3))
+    right = literal(Decimal("1.23"), Fixed(2))
+
+    result = connection.execute(
+        select(left * right, left / right, (left * 3) / 2),
+    ).one()
+
+    assert result == (Decimal("-2.884"), Decimal("-1.906"), Decimal("-3.517"))
+
+
+@pytest.mark.parametrize(
+    ("multiplier", "expected"),
+    [(3, "7.035"), (Decimal("1.25"), "2.931"), ("1.25", "2.931")],
+)
+@pytest.mark.usefixtures("session")
+def test_fixed_multiply_operator_scalar(
+    multiplier: int | Decimal | str,
+    expected: str,
+) -> None:
+    Amount3.create(value=Decimal("2.345"))
+
+    result = Amount3.session().scalar(Amount3.with_(Amount3.value * multiplier))
+
+    assert result == Decimal(expected)
+
+
+@pytest.mark.parametrize("multiplier", [1.25, True, False])
+def test_fixed_multiply_operator_rejects_float_and_bool(
+    multiplier: float | bool,
+) -> None:
+    with pytest.raises(TypeError, match="scalar must be"):
+        _ = Amount3.value * multiplier
+
+
+@pytest.mark.parametrize("operation", [fixed_multiply, fixed_divide])
+@pytest.mark.parametrize("right", [1.25, True, False, object()])
+def test_fixed_helpers_reject_invalid_scalar(operation: object, right: object) -> None:
+    assert callable(operation)
+    with pytest.raises(TypeError, match="scalar must be"):
+        operation(literal(Decimal(1), Fixed(3)), right)
+
+
+@pytest.mark.parametrize("operation", ["__mul__", "__truediv__"])
+def test_fixed_operator_rejects_non_fixed_column(operation: str) -> None:
+    method = getattr(Amount3.value, operation)
+    with pytest.raises(TypeError, match="both operands must have Fixed types"):
+        method(literal(1))
