@@ -19,12 +19,12 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 OPERATORS = [
-    pytest.param(op.eq, marks=pytest.mark.xfail),
-    pytest.param(op.ne, marks=pytest.mark.xfail),
-    pytest.param(op.lt, marks=pytest.mark.xfail),
-    pytest.param(op.le, marks=pytest.mark.xfail),
-    pytest.param(op.gt, marks=pytest.mark.xfail),
-    pytest.param(op.ge, marks=pytest.mark.xfail),
+    op.eq,
+    op.ne,
+    op.lt,
+    op.le,
+    op.gt,
+    op.ge,
 ]
 
 

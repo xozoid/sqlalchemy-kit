@@ -4,17 +4,18 @@ from __future__ import annotations
 
 from decimal import Decimal
 from math import gcd
+from operator import eq, ge, gt, le, lt, ne
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
 from sqlalchemy import BigInteger, literal, type_coerce
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.sql import SQLColumnExpression
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.util import memoized_property
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Dialect
-    from sqlalchemy.sql.elements import ColumnElement
 
 DEFAULT_PRECISION = 6
 _BIGINT_MIN = -(2**63)
@@ -45,13 +46,43 @@ def _from_scaled(value: int, precision: int) -> Decimal:
 
 
 class Fixed(TypeDecorator[Decimal]):
-    """Store fixed-point decimals as scaled integers with configurable precision."""
+    """Store fixed-point decimals as scaled integers with configurable precision.
+
+    Comparisons across precisions scale integers and must fit in signed 64-bit range.
+    """
 
     impl = BigInteger
     cache_ok = True
 
     class Comparator(TypeDecorator.Comparator[Decimal], BigInteger.Comparator[Decimal]):
         """Apply fixed-point scaling to SQL arithmetic operators."""
+
+        @override
+        def operate(self, op: Any, *others: Any, **kwargs: Any) -> Any:
+            if op not in {eq, ne, lt, le, gt, ge} or len(others) != 1:
+                return super().operate(op, *others, **kwargs)
+
+            right_column = others[0]
+            if not isinstance(right_column, ColumnElement):
+                return super().operate(op, *others, **kwargs)
+
+            right_column = cast("ColumnElement[Any]", right_column)
+            left_type = self.expr.type
+            right_type = right_column.type
+            if (
+                not isinstance(left_type, Fixed)
+                or not isinstance(right_type, Fixed)
+                or left_type.precision == right_type.precision
+            ):
+                return super().operate(op, *others, **kwargs)
+
+            left = sql_cast(self.expr, BigInteger())
+            right = sql_cast(right_column, BigInteger())
+            if left_type.precision < right_type.precision:
+                left *= right_type.factor // left_type.factor
+            else:
+                right *= left_type.factor // right_type.factor
+            return op(left, right, **kwargs)
 
         @override
         def __mul__(self, other: Any) -> ColumnElement[Decimal | None]:

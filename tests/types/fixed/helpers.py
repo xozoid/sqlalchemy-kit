@@ -28,7 +28,7 @@ RIGHT_VALUES = [
     "-1.345_678",
     "1.345_678",
 ]
-RIGHT_PRECISIONS = [None, 2, 3]
+RIGHT_PRECISIONS = [None, 2, 3, 4]
 
 SUM = func.sum
 MIN = func.min
