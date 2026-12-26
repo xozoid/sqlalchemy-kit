@@ -237,7 +237,13 @@ def test_decimal_bind_truncates_negative_toward_zero(
     assert result == expected
 
 
-@pytest.mark.parametrize("sign", ["", "-"])
+@pytest.mark.parametrize(
+    "sign",
+    [
+        pytest.param("+", id="positive"),
+        pytest.param("-", id="negative"),
+    ],
+)
 def test_decimal_truncates_independently_of_decimal_context(
     engine: Engine,
     sign: str,
@@ -251,7 +257,7 @@ def test_decimal_truncates_independently_of_decimal_context(
         restored = Fixed().process_result_value(stored, engine.dialect)
 
     assert instance.value == expected
-    assert stored == (-1234567 if sign else 1234567)
+    assert stored == (-1234567 if sign == "-" else 1234567)
     assert restored == expected
 
 

@@ -4,14 +4,20 @@ import datetime as dt
 import shutil
 from collections.abc import Callable, Iterable, Iterator
 from decimal import Decimal
+from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from sqlalchemy import URL, create_engine, func
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import InstrumentedAttribute
+from sqlalchemy.sql.elements import BindParameter
+from sqlalchemy.types import TypeEngine
 
 from sqlalchemy_kit.engine import configure_all
+from sqlalchemy_kit.types import Fixed
 from tests.models import Base, Item
 
 if TYPE_CHECKING:
@@ -21,26 +27,52 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection, Engine, ScalarResult
 
 
-def pytest_make_parametrize_id(
-    config: pytest.Config,
-    val: object,
-    argname: str,
-) -> str | None:
-    if isinstance(val, dt.date):
-        return val.isoformat()
-    if isinstance(val, Iterable | Decimal | Path):
-        return str(cast("object", val))
+def _sqlalchemy_parametrize_id(val: object) -> str | None:
+    if isinstance(val, BindParameter):
+        bind = cast("BindParameter[Any]", val)
+        type_id = _sqlalchemy_parametrize_id(bind.type)
+        return f"literal({bind.value!s}, {type_id})"
+    if isinstance(val, InstrumentedAttribute):
+        return str(cast("InstrumentedAttribute[Any]", val))
+    if isinstance(val, Fixed):
+        return f"{type(val).__name__}(precision={val.precision})"
+    if isinstance(val, TypeEngine):
+        return repr(cast("TypeEngine[Any]", val))
+    return None
+
+
+def _callable_parametrize_id(val: Callable[..., Any]) -> str | None:
     if isinstance(val, type(func.sum)):
         try:
-            function: object = cast("Callable[..., Any]", val)()
+            function: object = val()
         except TypeError:
             return None
         name: object = getattr(function, "name", None)
         return name if isinstance(name, str) else None
+    if isinstance(val, partial):
+        return f"partial({getattr(val.func, '__name__', type(val.func).__name__)})"
+    callable_name: object = getattr(val, "__name__", None)
+    return callable_name if isinstance(callable_name, str) else type(val).__name__
+
+
+def pytest_make_parametrize_id(  # ruff: ignore[too-many-return-statements]
+    config: pytest.Config,
+    val: object,
+    argname: str,
+) -> str | None:
+    if isinstance(val, Enum):
+        return f"{type(val).__name__}.{val.name}"
+    if sql_id := _sqlalchemy_parametrize_id(val):
+        return sql_id
+    if isinstance(val, dt.date):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        return repr(val)
+    if isinstance(val, Iterable | Path):
+        return str(cast("object", val))
     if callable(val):
-        callable_name: object = getattr(val, "__name__", None)
-        return callable_name if isinstance(callable_name, str) else None
-    return None
+        return _callable_parametrize_id(val)
+    return "object" if type(val) is object else None
 
 
 @pytest.fixture(scope="session")
