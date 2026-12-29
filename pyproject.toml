@@ -23,7 +23,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 
 [dependency-groups]
-coverage = ["coverage-isolate==0.2.0", { include-group = "test" }]
+coverage = ["coverage-isolate==0.3.0", { include-group = "test" }]
 dev = [
   "build==1.6.1",
   { include-group = "coverage" },
@@ -38,7 +38,7 @@ format = [
   { include-group = "prek" },
 ]
 lint = ["ruff==0.17.8"]
-prek = ["prek==0.6.1"]
+prek = ["prek==0.6.2"]
 spell = ["codespell==2.4.3"]
 test = [
   "psycopg[binary]==3.3.11",
@@ -46,7 +46,7 @@ test = [
   "pytest-xdist==3.9.0",
   "pytest==9.2.0",
 ]
-types = ["basedpyright==1.40.2", { include-group = "test" }]
+types = ["basedpyright==1.40.3", { include-group = "test" }]
 
 [tool.basedpyright]
 include = ["sqlalchemy_kit", "tests"]
