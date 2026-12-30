@@ -244,16 +244,11 @@ def test_delete_all_removes_rows(session: Session) -> None:
     assert session.scalars(select(Item)).all() == []
 
 
-@pytest.fixture
-def session_after_create(session: Session) -> Session:
+def test_create_does_not_commit(session: Session) -> None:
     Item.create(name="a")
-    return session
+    session.rollback()
 
-
-def test_create_does_not_commit(session_after_create: Session) -> None:
-    session_after_create.rollback()
-
-    assert session_after_create.scalars(select(Item)).all() == []
+    assert session.scalars(select(Item)).all() == []
 
 
 @pytest.mark.usefixtures("session")
@@ -355,49 +350,31 @@ def test_yield_keeps_session_bound_at_creation(session: Session) -> None:
     assert object_session(item) is session
 
 
-@pytest.fixture
-def session_after_bulk_update(session: Session, items: list[Item]) -> Session:
-    Item.update({"name": "changed"}, Item.id == items[0].id)
-    return session
+def _bulk_update(item: Item) -> int:
+    return Item.update({"name": "changed"}, Item.id == item.id)
 
 
-def test_bulk_update_rollback_restores_rows(session_after_bulk_update: Session) -> None:
-    session_after_bulk_update.rollback()
-    names = session_after_bulk_update.scalars(
-        select(Item.name).order_by(Item.id),
-    ).all()
-
-    assert names == ["a", "b"]
+def _bulk_delete(item: Item) -> int:
+    return Item.delete(Item.id == item.id)
 
 
-@pytest.fixture
-def session_after_bulk_delete(session: Session, items: list[Item]) -> Session:
-    Item.delete(Item.id == items[0].id)
-    return session
-
-
-def test_bulk_delete_rollback_restores_rows(session_after_bulk_delete: Session) -> None:
-    session_after_bulk_delete.rollback()
-    names = session_after_bulk_delete.scalars(
-        select(Item.name).order_by(Item.id),
-    ).all()
-
-    assert names == ["a", "b"]
-
-
-@pytest.fixture
-def session_after_instance_delete(session: Session, items: list[Item]) -> Session:
-    items[0].delete_inst()
-    return session
-
-
-def test_instance_delete_rollback_restores_row(
-    session_after_instance_delete: Session,
+@pytest.mark.parametrize(
+    "operation",
+    [
+        pytest.param(_bulk_update, id="bulk-update"),
+        pytest.param(_bulk_delete, id="bulk-delete"),
+        pytest.param(Item.delete_inst, id="instance-delete"),
+    ],
+)
+def test_rollback_restores_rows(
+    session: Session,
+    items: list[Item],
+    operation: Callable[[Item], object],
 ) -> None:
-    session_after_instance_delete.rollback()
-    names = session_after_instance_delete.scalars(
-        select(Item.name).order_by(Item.id),
-    ).all()
+    operation(items[0])
+
+    session.rollback()
+    names = session.scalars(select(Item.name).order_by(Item.id)).all()
 
     assert names == ["a", "b"]
 
