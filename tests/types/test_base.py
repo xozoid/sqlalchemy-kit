@@ -392,6 +392,8 @@ def test_integer_storage_expression_coerces_column() -> None:
     [
         (sql_operators.in_op, ([1, 2],), "1 IN (1, 2)"),
         (sql_operators.is_, (None,), "1 IS NULL"),
+        (sql_operators.is_distinct_from, (2,), "1 IS DISTINCT FROM 2"),
+        (sql_operators.is_not_distinct_from, (2,), "1 IS NOT DISTINCT FROM 2"),
         (sql_operators.between_op, (2, 3), "1 BETWEEN 2 AND 3"),
     ],
 )
