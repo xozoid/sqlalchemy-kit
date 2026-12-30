@@ -43,6 +43,10 @@ uv run pytest --cov
 uv run pytest --iso
 ```
 
+PostgreSQL tests share a server and database for each pytest worker. Before each test
+using the PostgreSQL engine, the fixture drops user schemas and recreates `public`;
+tests that change database-wide settings must restore them themselves.
+
 The isolated coverage report enforces the configured 100% minimum for each source file
 using its mapped tests. Files normally map to corresponding test paths; configure
 exceptions under `[tool.coverage-isolate.test-paths]` in `pyproject.toml`. The aggregate

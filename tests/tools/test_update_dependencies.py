@@ -28,24 +28,23 @@ dev = ["dev-tool[extra]==4.5; python_version >= '3.12'"]
     }
 
 
-def test_update_pins_changes_only_matching_requirement() -> None:
+def test_update_pins_preserves_unmatched_requirements_and_layout() -> None:
     text = """\
 [project]
 dependencies = ["pkg==1.0", "other>=2"]
 """
 
-    updated = update_dependencies.update_pins(text, {"pkg==1.0": "pkg==2.0"})
-
-    assert (
-        updated
-        == """\
+    expected = """\
 [project]
 dependencies = ["pkg==2.0", "other>=2"]
 """
-    )
+
+    updated = update_dependencies.update_pins(text, {"pkg==1.0": "pkg==2.0"})
+
+    assert updated == expected
 
 
-def test_update_pins_rejects_unrelated_toml_changes() -> None:
+def test_update_pins_rejects_missing_requirement() -> None:
     text = """\
 [project]
 dependencies = ["pkg==1.0"]
@@ -55,26 +54,41 @@ dependencies = ["pkg==1.0"]
         update_dependencies.update_pins(text, {"missing==1.0": "missing==2.0"})
 
 
-def test_resolved_pins_uses_locked_version() -> None:
-    result = update_dependencies.resolved_pins(
-        [{"name": "pkg", "version": "2.3.4"}],
-        {"pkg==1.0": "pkg>=1.0"},
-        {"pkg==1.0": "pkg"},
-    )
+@pytest.fixture
+def relaxed_pins() -> dict[str, str]:
+    return {"pkg==1.0": "pkg>=1.0"}
+
+
+@pytest.fixture
+def package_names() -> dict[str, str]:
+    return {"pkg==1.0": "pkg"}
+
+
+def test_resolved_pins_uses_single_locked_version(
+    relaxed_pins: dict[str, str],
+    package_names: dict[str, str],
+) -> None:
+    packages = [{"name": "pkg", "version": "2.3.4"}]
+
+    result = update_dependencies.resolved_pins(packages, relaxed_pins, package_names)
 
     assert result == {"pkg>=1.0": "pkg==2.3.4"}
 
 
 @pytest.mark.parametrize(
     "packages",
-    [[], [{"name": "pkg", "version": "1"}, {"name": "pkg", "version": "2"}]],
+    [
+        pytest.param([], id="missing"),
+        pytest.param(
+            [{"name": "pkg", "version": "1"}, {"name": "pkg", "version": "2"}],
+            id="multiple",
+        ),
+    ],
 )
-def test_resolved_pins_requires_single_locked_version(
+def test_resolved_pins_rejects_ambiguous_or_missing_version(
     packages: list[dict[str, str]],
+    relaxed_pins: dict[str, str],
+    package_names: dict[str, str],
 ) -> None:
     with pytest.raises(ValueError, match="Expected one locked version"):
-        update_dependencies.resolved_pins(
-            packages,
-            {"pkg==1": "pkg>=1"},
-            {"pkg==1": "pkg"},
-        )
+        update_dependencies.resolved_pins(packages, relaxed_pins, package_names)

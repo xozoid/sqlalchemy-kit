@@ -217,7 +217,8 @@ SQLAlchemy's raw attribute state or issuing a reload. Normalized values are cach
 instance until the assigned value changes; values loaded from the database are already
 normalized. Invalid values raise on read or database binding. Core-only updates and
 updates with `synchronize_session=False` follow SQLAlchemy's normal synchronization
-rules.
+rules. Once the mapper is configured, a model's `SQLALCHEMY_KIT_NORMALIZED_COLUMNS`
+class attribute maps normalized attribute names to their column types.
 
 Use the type annotation maps on a declarative base to apply these defaults without
 specifying a column type on every model field:
@@ -235,6 +236,31 @@ Pass `precision` to `Fixed.map()` or `microseconds=True` to `UTCDateTime.map()` 
 change the defaults for that base. Use `Annotated` or an explicit mapped column for
 fields that need a different configuration.
 
+### SQL operators
+
+Each type exposes its supported operators through the `SUPPORTED_OPERATIONS` class
+attribute.
+
+All three types support comparisons, `in_`, `not_in`, `between`, NULL checks, ordering,
+NULL ordering, labels, distinct values, and `count`, `min`, and `max`. Negate a range
+with `~column.between(lower, upper)`. Comparisons compose with SQL boolean operators.
+SQL NULL follows the database's three-valued logic. Enum ordering uses the stored
+integer or string ordering and the database collation. Comparing different enum classes
+is rejected.
+
+`Fixed` also supports arithmetic, SQL `func.abs`, and `sum` and `avg`. SQLAlchemy column
+expressions don't support Python's `abs()` or unary `+`. `UTCDateTime` supports adding
+or subtracting a Python `timedelta`, and subtracting timestamps in either order to
+obtain a `timedelta`. A Python `timedelta` on the left of timestamp subtraction raises
+`TypeError`. Unsupported operators raise `NotImplementedError`. Use `cast` or
+`type_coerce` on a stored column to opt into operations on its underlying storage; the
+caller must account for its encoding and result type.
+
+Mixed-precision column comparisons and literal lists or range bounds are scaled to a
+common precision. Membership subqueries and SQL expressions supplied as a whole aren't
+rescaled automatically; compare compatible storage units explicitly. Scaling and
+timestamp arithmetic require intermediate values to fit in a signed 64-bit integer.
+
 For new structured data, use SQLAlchemy's native `JSON` type; `MutableList` and
 `MutableDict` can track top-level in-place changes, but not nested changes
 automatically. No CSV-list type is provided: the reviewed application models don't
@@ -243,9 +269,9 @@ strings.
 
 ### Fixed-point SQL expressions
 
-`Fixed(3)` stores `2.400` as `2400`. SQL operates on the stored integers. Columns with
-different precisions can't be compared or added directly. A `Decimal`, integer, or
-decimal string in a comparison binds at the column's precision.
+`Fixed(3)` stores `2.400` as `2400`. SQL operates on the stored integers. Comparisons
+and arithmetic account for different column precisions. A `Decimal`, integer, or decimal
+string in a comparison binds at the column's precision.
 
 The following examples assume `Trade.amount` uses `Fixed(3)`.
 
