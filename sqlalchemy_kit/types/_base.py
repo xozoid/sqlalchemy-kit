@@ -277,9 +277,11 @@ DIVISIONS: Operators = (
 )
 UNARY: Operators = (
     _op.neg,  # -value
+    func.abs,  # func.abs(column)
+)
+PYTHON_UNARY: Operators = (
     _op.pos,  # +value
     _op.abs,  # abs(value)
-    func.abs,  # func.abs(column)
 )
 AGGREGATION: Operators = (
     func.sum,  # func.sum(column)

@@ -38,40 +38,6 @@ class NegationHappyPath:
         assert result == expected
 
 
-class PositiveHappyPath:
-    """Check unary plus against Python."""
-
-    @staticmethod
-    def test_positive_matches_python(
-        connection: Connection,
-        left_py: object,
-        left_sql: ColumnElement[object],
-        normalize_result: Callable[[Any], Any],
-    ) -> None:
-        expected = normalize_result(operator.pos(normalize_result(left_py)))
-
-        result = _unary_result(connection, left_sql, operator.pos)
-
-        assert result == expected
-
-
-class AbsoluteHappyPath:
-    """Check Python absolute value against Python."""
-
-    @staticmethod
-    def test_absolute_matches_python(
-        connection: Connection,
-        left_py: object,
-        left_sql: ColumnElement[object],
-        normalize_result: Callable[[Any], Any],
-    ) -> None:
-        expected = normalize_result(operator.abs(normalize_result(left_py)))
-
-        result = _unary_result(connection, left_sql, operator.abs)
-
-        assert result == expected
-
-
 class SQLAbsoluteHappyPath:
     """Check SQL absolute value against Python."""
 

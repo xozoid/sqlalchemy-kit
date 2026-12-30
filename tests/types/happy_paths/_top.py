@@ -76,9 +76,7 @@ from tests.types.happy_paths.python_identity import (
 )
 from tests.types.happy_paths.ranges import BetweenHappyPath, NotBetweenHappyPath
 from tests.types.happy_paths.unary import (
-    AbsoluteHappyPath,
     NegationHappyPath,
-    PositiveHappyPath,
     SQLAbsoluteHappyPath,
 )
 
@@ -124,8 +122,6 @@ _OPERATOR_TEST_CLASSES: tuple[tuple[Callable[..., object], type], ...] = (
     (_op.gt, GreaterThanHappyPath),
     (_op.ge, GreaterOrEqualHappyPath),
     (_op.neg, NegationHappyPath),
-    (_op.pos, PositiveHappyPath),
-    (_op.abs, AbsoluteHappyPath),
     (func.abs, SQLAbsoluteHappyPath),
     (_op.add, AdditionHappyPath),
     (_op.iadd, InplaceAdditionHappyPath),

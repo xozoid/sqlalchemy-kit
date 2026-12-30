@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import operator
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy import Integer, column, func
@@ -94,6 +95,17 @@ def test_absolute_preserves_default_nonfixed_type() -> None:
     result = func.abs(column("value", Integer()))
 
     assert isinstance(result.type, NullType)
+
+
+def test_python_unary_plus_and_absolute_are_not_supported() -> None:
+    value: Any = column("value", Fixed())
+
+    assert operator.pos not in Fixed.SUPPORTED_OPERATIONS
+    assert operator.abs not in Fixed.SUPPORTED_OPERATIONS
+    with pytest.raises(TypeError):
+        operator.pos(value)
+    with pytest.raises(TypeError):
+        operator.abs(value)
 
 
 def test_membership_with_same_precision_values() -> None:

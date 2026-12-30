@@ -114,8 +114,6 @@ def test_happy_paths_register_only_supported_operators(
             (_op.gt, "test_greater_than_matches_python"),
             (_op.ge, "test_greater_or_equal_matches_python"),
             (_op.neg, "test_negation_matches_python"),
-            (_op.pos, "test_positive_matches_python"),
-            (_op.abs, "test_absolute_matches_python"),
             (func.abs, "test_sql_absolute_matches_python"),
             (_op.add, "test_addition_matches_python"),
             (_op.sub, "test_subtraction_matches_python"),
