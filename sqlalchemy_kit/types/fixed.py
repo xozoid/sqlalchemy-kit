@@ -138,7 +138,15 @@ class _Comparator(_base.BaseComparator[Decimal]):
         values = cast("list[object] | tuple[object, ...]", other)
         if not any(self._different_precision(value) for value in values):
             return super()._contains(op, values, **kwargs)
-        result = or_(*(self._compare(sql_operators.eq, value) for value in values))
+        result = or_(
+            *(
+                self._compare(
+                    sql_operators.eq,
+                    literal(None, type_=self.expr.type) if value is None else value,
+                )
+                for value in values
+            ),
+        )
         return (
             type_coerce(~result, Boolean()) if op is sql_operators.not_in_op else result
         )

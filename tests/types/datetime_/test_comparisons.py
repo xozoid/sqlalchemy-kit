@@ -72,3 +72,32 @@ def test_comparison_scales_mixed_precision_columns(engine_sqlite: Engine) -> Non
         result = connection.scalar(select(expression))
 
     assert result is True
+
+
+@pytest.mark.parametrize("seconds_on_left", [False, True])
+@pytest.mark.parametrize("operation", ["is_distinct_from", "is_not_distinct_from"])
+@pytest.mark.parametrize("case", ["equal", "different", "one_null", "both_null"])
+def test_identity_scales_mixed_precision_columns(
+    engine_sqlite: Engine,
+    seconds_on_left: bool,
+    operation: str,
+    case: str,
+) -> None:
+    value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    seconds_value = None if case in {"one_null", "both_null"} else value
+    microseconds_value = (
+        None
+        if case == "both_null"
+        else value + dt.timedelta(seconds=case == "different")
+    )
+    seconds = literal(seconds_value, UTCDateTime())
+    microseconds = literal(microseconds_value, UTCDateTime(microseconds=True))
+    left, right = (
+        (seconds, microseconds) if seconds_on_left else (microseconds, seconds)
+    )
+
+    with engine_sqlite.connect() as connection:
+        result = connection.scalar(select(getattr(left, operation)(right)))
+
+    distinct = case in {"different", "one_null"}
+    assert result is (distinct if operation == "is_distinct_from" else not distinct)

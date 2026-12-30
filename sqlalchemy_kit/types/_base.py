@@ -170,6 +170,8 @@ class BaseComparator[T](TypeDecorator.Comparator[T]):
         other: object,
         **kwargs: object,
     ) -> ColumnElement[Any]:
+        if op in {sql_operators.is_distinct_from, sql_operators.is_not_distinct_from}:
+            return self._compare(op, other, **kwargs)
         return super().operate(op, other, **kwargs)
 
     def _range(
