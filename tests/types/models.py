@@ -13,7 +13,7 @@ Decimal3 = Annotated[Decimal, mapped_column(Fixed(precision=3))]
 EventDateTime = dt.datetime
 
 
-class Amount3(Base):
+class Amount(Base):
     """A fixed-point amount with three fractional places."""
 
     __tablename__ = "sqlalchemy_kit_test_amount3"

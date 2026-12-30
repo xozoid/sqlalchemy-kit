@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, assert_type
 
 import pytest
-from sqlalchemy import Select, event, inspect, literal, select
+from sqlalchemy import Select, inspect, literal, select
 from sqlalchemy.exc import InvalidRequestError, MultipleResultsFound, NoResultFound
-from sqlalchemy.orm import ORMExecuteState, Session, object_session
+from sqlalchemy.orm import Session, object_session
 
 from sqlalchemy_kit import CRUDMixin, ResultStream
 from tests.models import Item
@@ -244,12 +244,16 @@ def test_delete_all_removes_rows(session: Session) -> None:
     assert session.scalars(select(Item)).all() == []
 
 
-def test_create_does_not_commit(session: Session) -> None:
+@pytest.fixture
+def session_after_create(session: Session) -> Session:
     Item.create(name="a")
+    return session
 
-    session.rollback()
 
-    assert session.scalars(select(Item)).all() == []
+def test_create_does_not_commit(session_after_create: Session) -> None:
+    session_after_create.rollback()
+
+    assert session_after_create.scalars(select(Item)).all() == []
 
 
 @pytest.mark.usefixtures("session")
@@ -329,61 +333,73 @@ def test_unavailable_rowcount_raises() -> None:
 
 @pytest.mark.usefixtures("items")
 def test_yield_uses_class_batch_size(
-    session: Session,
+    observed_yield_per: list[int | None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sizes: list[int | None] = []
-
-    def record(state: ORMExecuteState) -> None:
-        sizes.append(state.execution_options.get("yield_per"))
-
-    event.listen(session, "do_orm_execute", record)
     monkeypatch.setattr(Item, "__yield_per__", 2)
 
     list(Item.yield_())
 
-    assert sizes == [2]
+    assert observed_yield_per == [2]
 
 
 @pytest.mark.usefixtures("items")
 def test_yield_keeps_session_bound_at_creation(session: Session) -> None:
-    stream = Item.yield_()
-    with Session(session.get_bind()) as other, Item.set_session(other):
-        try:
-            item = next(stream)
+    with (
+        Item.yield_() as stream,
+        Session(session.get_bind()) as other,
+        Item.set_session(other),
+    ):
+        item = next(stream)
 
-            assert object_session(item) is session
-        finally:
-            stream.close()
-
-
-@pytest.mark.usefixtures("items")
-def test_bulk_update_rollback_restores_rows(session: Session) -> None:
-    Item.update({"name": "changed"}, Item.id == 1)
-
-    session.rollback()
-
-    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+    assert object_session(item) is session
 
 
-@pytest.mark.usefixtures("items")
-def test_bulk_delete_rollback_restores_rows(session: Session) -> None:
-    Item.delete(Item.id == 1)
+@pytest.fixture
+def session_after_bulk_update(session: Session, items: list[Item]) -> Session:
+    Item.update({"name": "changed"}, Item.id == items[0].id)
+    return session
 
-    session.rollback()
 
-    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+def test_bulk_update_rollback_restores_rows(session_after_bulk_update: Session) -> None:
+    session_after_bulk_update.rollback()
+    names = session_after_bulk_update.scalars(
+        select(Item.name).order_by(Item.id),
+    ).all()
+
+    assert names == ["a", "b"]
+
+
+@pytest.fixture
+def session_after_bulk_delete(session: Session, items: list[Item]) -> Session:
+    Item.delete(Item.id == items[0].id)
+    return session
+
+
+def test_bulk_delete_rollback_restores_rows(session_after_bulk_delete: Session) -> None:
+    session_after_bulk_delete.rollback()
+    names = session_after_bulk_delete.scalars(
+        select(Item.name).order_by(Item.id),
+    ).all()
+
+    assert names == ["a", "b"]
+
+
+@pytest.fixture
+def session_after_instance_delete(session: Session, items: list[Item]) -> Session:
+    items[0].delete_inst()
+    return session
 
 
 def test_instance_delete_rollback_restores_row(
-    session: Session,
-    items: list[Item],
+    session_after_instance_delete: Session,
 ) -> None:
-    items[0].delete_inst()
+    session_after_instance_delete.rollback()
+    names = session_after_instance_delete.scalars(
+        select(Item.name).order_by(Item.id),
+    ).all()
 
-    session.rollback()
-
-    assert session.scalars(select(Item.name).order_by(Item.id)).all() == ["a", "b"]
+    assert names == ["a", "b"]
 
 
 @pytest.mark.usefixtures("items")
@@ -413,13 +429,13 @@ def test_yield_context_closes_after_break(
 def test_yield_context_propagates_exception(
     tracked_results: list[ScalarResult[object]],
 ) -> None:
-    def fail() -> None:
+    def fail_stream() -> None:
         with Item.yield_() as items:
             next(items)
             msg = "failure"
             raise ValueError(msg)
 
     with pytest.raises(ValueError, match="failure"):
-        fail()
+        fail_stream()
 
     assert tracked_results[0].closed

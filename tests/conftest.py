@@ -9,9 +9,12 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import psycopg
 import pytest
-from sqlalchemy import URL, create_engine, func
-from sqlalchemy.orm import Session
+from psycopg import sql
+from pytest_postgresql.janitor import DatabaseJanitor
+from sqlalchemy import URL, create_engine, event, func
+from sqlalchemy.orm import ORMExecuteState, Session
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sqlalchemy.sql.elements import BindParameter
 from sqlalchemy.types import TypeEngine
@@ -23,8 +26,10 @@ from tests.models import Base, Item
 if TYPE_CHECKING:
     from _pytest.fixtures import FixtureRequest
     from psycopg import Connection as PsycopgConnection
+    from pytest_postgresql.executors.proc import PostgreSQLExecutor
     from sqlalchemy import Select
     from sqlalchemy.engine import Connection, Engine, ScalarResult
+    from sqlalchemy.sql.elements import ClauseElement
 
 
 def _sqlalchemy_parametrize_id(val: object) -> str | None:
@@ -132,9 +137,58 @@ def engine_sqlite(tmp_path: Path, configured_engine: Callable[..., Engine]) -> E
     )
 
 
+@pytest.fixture(scope="session")
+def postgres_database(
+    postgresql_proc: PostgreSQLExecutor,
+) -> Iterator[PsycopgConnection[Any]]:
+    """Create one PostgreSQL database for each test worker.
+
+    Yields:
+        An autocommit connection to the test database.
+    """
+    proc = postgresql_proc
+    with (
+        DatabaseJanitor(
+            user=proc.user,
+            host=proc.host,
+            port=proc.port,
+            dbname=proc.dbname,
+            template_dbname=proc.template_dbname,
+            maintenance_dbname=proc.maintenance_dbname,
+            password=proc.password,
+        ),
+        psycopg.connect(
+            dbname=proc.dbname,
+            user=proc.user,
+            password=proc.password,
+            host=proc.host,
+            port=proc.port,
+            options=proc.options,
+            autocommit=True,
+        ) as connection,
+    ):
+        yield connection
+
+
+def reset_postgres(connection: PsycopgConnection[Any]) -> None:
+    """Remove user schemas and recreate the default schema."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT nspname FROM pg_namespace "
+            "WHERE NOT starts_with(nspname, 'pg_') "
+            "AND nspname != 'information_schema'",
+        )
+        schemas = [row[0] for row in cursor.fetchall()]
+        for schema in schemas:
+            cursor.execute(
+                sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)),
+            )
+        cursor.execute("CREATE SCHEMA public")
+
+
 @pytest.fixture
 def engine_postgres(
-    postgresql: PsycopgConnection[tuple[object, ...]],
+    postgres_database: PsycopgConnection[Any],
     configured_engine: Callable[..., Engine],
 ) -> Engine:
     """Create a PostgreSQL engine with a UTC session timezone.
@@ -142,7 +196,8 @@ def engine_postgres(
     Returns:
         An engine connected to a fresh PostgreSQL database.
     """
-    info = postgresql.info
+    reset_postgres(postgres_database)
+    info = postgres_database.info
     url = URL.create(
         "postgresql+psycopg",
         username=info.user,
@@ -223,3 +278,35 @@ def tracked_results(
 
     monkeypatch.setattr(session, "scalars", track)
     return results
+
+
+@pytest.fixture
+def observed_yield_per(session: Session) -> list[int | None]:
+    """Record requested batch sizes for ORM statements.
+
+    Returns:
+        The observed ``yield_per`` values, in execution order.
+    """
+    sizes: list[int | None] = []
+
+    def record(state: ORMExecuteState) -> None:
+        sizes.append(state.execution_options.get("yield_per"))
+
+    event.listen(session, "do_orm_execute", record)
+    return sizes
+
+
+@pytest.fixture
+def observed_statements(session: Session) -> list[ClauseElement]:
+    """Capture ORM statements before execution.
+
+    Returns:
+        The executed SQLAlchemy statements, in execution order.
+    """
+    statements: list[ClauseElement] = []
+
+    def record(state: ORMExecuteState) -> None:
+        statements.append(cast("ClauseElement", state.statement))
+
+    event.listen(session, "do_orm_execute", record)
+    return statements

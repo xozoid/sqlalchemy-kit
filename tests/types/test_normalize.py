@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from sqlalchemy import ForeignKey, Integer, inspect, select, update
@@ -17,7 +17,7 @@ from sqlalchemy.orm import (
 )
 
 from sqlalchemy_kit.types import Fixed, NormalizeOnRead, UTCDateTime
-from tests.types.models import Amount3, Event
+from tests.types.models import Amount, Event
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -26,23 +26,23 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def amount() -> Amount3:
+def amount() -> Amount:
     """Provide an amount with more precision than its column stores.
 
     Returns:
         A transient amount.
     """
-    return Amount3(value=Decimal("1.2349"))
+    return Amount(value=Decimal("1.2349"))
 
 
 @pytest.fixture
-def stored_amount(session: Session) -> Amount3:
+def stored_amount(session: Session) -> Amount:
     """Persist an amount with more precision than its column stores.
 
     Returns:
         The persisted amount.
     """
-    return Amount3.create(value=Decimal("1.2349"))
+    return Amount.create(value=Decimal("1.2349"))
 
 
 @pytest.fixture
@@ -85,6 +85,26 @@ def test_mapper_with_mixin_and_ordinary_column() -> None:
     ProtectedBase.registry.dispose()
 
 
+def test_mapped_model_exposes_normalized_columns() -> None:
+    class ModelBase(NormalizeOnRead, DeclarativeBase):
+        pass
+
+    class Model(ModelBase):
+        __tablename__ = "normalized_columns"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        amount: Mapped[Decimal] = mapped_column(Fixed())
+        timestamp: Mapped[dt.datetime] = mapped_column(UTCDateTime())
+
+    ModelBase.registry.configure()
+
+    columns = Model.SQLALCHEMY_KIT_NORMALIZED_COLUMNS
+
+    assert set(columns) == {"amount", "timestamp"}
+    assert isinstance(columns["amount"], Fixed)
+    assert isinstance(columns["timestamp"], UTCDateTime)
+    ModelBase.registry.dispose()
+
+
 def test_mapper_without_normalized_columns_does_not_require_mixin() -> None:
     class PlainBase(DeclarativeBase):
         pass
@@ -122,7 +142,7 @@ def test_mapper_requires_mixin(column_type: Fixed | UTCDateTime) -> None:
 
 def test_read_preserves_assigned_decimal_state() -> None:
     value = Decimal("1.2349")
-    item = Amount3(value=value)
+    item = Amount(value=value)
 
     assert item.value == Decimal("1.234")
     assert inspect(item).attrs.value.loaded_value is value
@@ -166,7 +186,7 @@ def test_read_preserves_assigned_datetime_state() -> None:
 
 
 def test_repeated_reads_reuse_normalized_value(
-    amount: Amount3,
+    amount: Amount,
     normalize_spy: MagicMock,
 ) -> None:
     assert amount.value == Decimal("1.234")
@@ -175,7 +195,47 @@ def test_repeated_reads_reuse_normalized_value(
     assert normalize_spy.call_count == 1
 
 
-def test_reassignment_invalidates_cache(amount: Amount3) -> None:
+def test_decimal_read_passes_column_precision(
+    amount: Amount,
+    normalize_spy: MagicMock,
+) -> None:
+    result = amount.value
+
+    assert result == Decimal("1.234")
+    normalize_spy.assert_called_once_with(ANY, Decimal("1.2349"))
+
+
+@pytest.mark.parametrize(("microseconds", "expected"), [(False, 0), (True, 123456)])
+def test_datetime_read_passes_column_precision(
+    microseconds: bool,
+    expected: int,
+) -> None:
+    class ModelBase(NormalizeOnRead, DeclarativeBase):
+        pass
+
+    class Model(ModelBase):
+        __tablename__ = "datetime_normalize_precision"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        value: Mapped[dt.datetime] = mapped_column(
+            UTCDateTime(microseconds=microseconds),
+        )
+
+    value = dt.datetime(2024, 1, 1, 0, 0, 0, 123456, tzinfo=dt.UTC)
+    item = Model(value=value)
+    with patch.object(
+        UTCDateTime,
+        "normalize",
+        autospec=True,
+        side_effect=UTCDateTime.normalize,
+    ) as normalize:
+        result = item.value
+
+    assert result.microsecond == expected
+    normalize.assert_called_once_with(ANY, value)
+    ModelBase.registry.dispose()
+
+
+def test_reassignment_invalidates_cache(amount: Amount) -> None:
     assert amount.value == Decimal("1.234")
 
     amount.value = Decimal("2.3459")
@@ -185,12 +245,12 @@ def test_reassignment_invalidates_cache(amount: Amount3) -> None:
 
 def test_database_load_skips_normalization(
     session: Session,
-    stored_amount: Amount3,
+    stored_amount: Amount,
     normalize_spy: MagicMock,
 ) -> None:
     session.expunge(stored_amount)
 
-    loaded = session.get(Amount3, stored_amount.id)
+    loaded = session.get(Amount, stored_amount.id)
 
     assert loaded is not None
     assert loaded.value == Decimal("1.234")
@@ -199,11 +259,11 @@ def test_database_load_skips_normalization(
 
 def test_deferred_database_read_skips_normalization(
     session: Session,
-    stored_amount: Amount3,
+    stored_amount: Amount,
     normalize_spy: MagicMock,
 ) -> None:
     session.expunge(stored_amount)
-    loaded = session.scalars(select(Amount3).options(load_only(Amount3.id))).one()
+    loaded = session.scalars(select(Amount).options(load_only(Amount.id))).one()
 
     assert loaded.value == Decimal("1.234")
     normalize_spy.assert_not_called()
@@ -322,16 +382,58 @@ def test_dynamic_ordinary_columns_and_relationships_are_unchanged() -> None:
     DynamicBase.registry.dispose()
 
 
-def test_binding_preserves_assigned_datetime_state(session: Session) -> None:
-    value = dt.datetime(2024, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=2)))
-    value = value.replace(microsecond=123)
-    item = Event(value=value)
-    session.add(item)
-
-    session.flush()
+@pytest.mark.parametrize(
+    ("model", "value", "normalized", "normalizer", "expected_calls"),
+    [
+        pytest.param(
+            Amount,
+            Decimal("1.2349"),
+            Decimal("1.234"),
+            Fixed,
+            0,
+            id="fixed",
+        ),
+        pytest.param(
+            Event,
+            dt.datetime(
+                2024,
+                1,
+                1,
+                2,
+                0,
+                0,
+                123,
+                tzinfo=dt.timezone(dt.timedelta(hours=2)),
+            ),
+            dt.datetime(2024, 1, 1, tzinfo=dt.UTC),
+            UTCDateTime,
+            1,
+            id="utc_datetime",
+        ),
+    ],
+)
+def test_binding_preserves_assigned_state(
+    session: Session,
+    model: type[Amount | Event],
+    value: Decimal | dt.datetime,
+    normalized: Decimal | dt.datetime,
+    normalizer: type[Fixed | UTCDateTime],
+    expected_calls: int,
+) -> None:
+    with patch.object(
+        normalizer,
+        "normalize",
+        autospec=True,
+        side_effect=normalizer.normalize,
+    ) as normalize:
+        item = model(value=value)
+        session.add(item)
+        session.flush()
 
     assert inspect(item).attrs.value.loaded_value is value
-    assert item.value == dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    assert item.value == normalized
+    assert normalize.call_count == expected_calls
+    assert item not in session.dirty
 
 
 def test_binding_rejects_naive_datetime(session: Session) -> None:
@@ -342,20 +444,11 @@ def test_binding_rejects_naive_datetime(session: Session) -> None:
         session.flush()
 
 
-@pytest.mark.parametrize(
-    (
-        "model",
-        "raw",
-        "normalized",
-        "replacement",
-        "normalized_replacement",
-        "normalizer",
-    ),
-    [
+@pytest.fixture(
+    params=[
         (
-            Amount3,
+            Amount,
             Decimal("1.2349"),
-            Decimal("1.234"),
             Decimal("2.3459"),
             Decimal("2.345"),
             Fixed,
@@ -363,7 +456,6 @@ def test_binding_rejects_naive_datetime(session: Session) -> None:
         (
             Event,
             dt.datetime(2024, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=2))),
-            dt.datetime(2024, 1, 1, tzinfo=dt.UTC),
             dt.datetime(2024, 1, 2, 2, tzinfo=dt.timezone(dt.timedelta(hours=2))),
             dt.datetime(2024, 1, 2, tzinfo=dt.UTC),
             UTCDateTime,
@@ -371,95 +463,184 @@ def test_binding_rejects_naive_datetime(session: Session) -> None:
     ],
     ids=["fixed", "utc_datetime"],
 )
-def test_normalization_lifecycle(
+def pending_assignment(
+    request: pytest.FixtureRequest,
     session: Session,
-    model: type[Amount3 | Event],
-    raw: Decimal | dt.datetime,
-    normalized: Decimal | dt.datetime,
-    replacement: Decimal | dt.datetime,
-    normalized_replacement: Decimal | dt.datetime,
-    normalizer: type[Fixed | UTCDateTime],
-) -> None:
-    name = "value"
+) -> Iterator[tuple[Amount | Event, object, object, MagicMock]]:
+    model, original, replacement, normalized, normalizer = request.param
     with patch.object(
         normalizer,
         "normalize",
         autospec=True,
         side_effect=normalizer.normalize,
     ) as normalize:
-        item = model(**{name: raw})
-        setattr(item, name, replacement)
-        setattr(item, name, raw)
-        normalize.assert_not_called()
-
-        session.add(item)
-        session.flush()
-        # Fixed binds through its integer scaler, UTCDateTime through normalize.
-        assert normalize.call_count == int(normalizer is UTCDateTime)
-        assert inspect(item).attrs.value.loaded_value is raw
-        assert item not in session.dirty
-
-        normalize.reset_mock()
-        assert item.value == normalized
-        assert repr(item.value) == repr(normalized)
-        assert item.value == normalized
-        assert normalize.call_count == 1
-        assert inspect(item).attrs.value.loaded_value is raw
-        assert item not in session.dirty
-        assert not session.is_modified(item)
-
+        item = model.create(value=original)
         identity = item.id
         session.expunge(item)
-        normalize.reset_mock()
         loaded = session.get(model, identity)
         assert loaded is not None
-        assert loaded.value == normalized
-        assert repr(loaded.value) == repr(normalized)
-        normalize.assert_not_called()
-        assert loaded not in session.dirty
+        normalize.reset_mock()
+        loaded.value = replacement
+        yield loaded, replacement, normalized, normalize
 
-        setattr(loaded, name, replacement)
-        normalize.assert_not_called()
-        assert loaded in session.dirty
-        assert loaded.value == normalized_replacement
-        assert repr(loaded.value) == repr(normalized_replacement)
-        assert loaded.value == normalized_replacement
-        assert normalize.call_count == 1
-        assert inspect(loaded).attrs.value.loaded_value is replacement
-        assert loaded in session.dirty
-        assert session.is_modified(loaded)
+
+def test_persisted_assignment_normalizes_on_first_read(
+    session: Session,
+    pending_assignment: tuple[
+        Amount | Event,
+        object,
+        object,
+        MagicMock,
+    ],
+) -> None:
+    item, raw, normalized, normalize = pending_assignment
+    normalize.assert_not_called()
+
+    result = item.value
+
+    assert result == normalized
+    assert repr(result) == repr(normalized)
+    assert normalize.call_count == 1
+    assert inspect(item).attrs.value.loaded_value is raw
+    assert item in session.dirty
+    assert session.is_modified(item)
+
+
+@pytest.fixture
+def refreshed_amount(
+    session: Session,
+    stored_amount: Amount,
+    normalize_spy: MagicMock,
+) -> Amount:
+    assert stored_amount.value == Decimal("1.234")
+    normalize_spy.reset_mock()
+    session.refresh(stored_amount, ["value"])
+    return stored_amount
 
 
 def test_refresh_skips_normalization(
-    session: Session,
-    stored_amount: Amount3,
+    refreshed_amount: Amount,
     normalize_spy: MagicMock,
 ) -> None:
-    assert stored_amount.value == Decimal("1.234")
-    normalize_spy.reset_mock()
+    result = refreshed_amount.value
 
-    session.refresh(stored_amount, ["value"])
-
-    assert stored_amount.value == Decimal("1.234")
+    assert result == Decimal("1.234")
     normalize_spy.assert_not_called()
 
 
-@pytest.mark.usefixtures("session")
-def test_bulk_update_read_does_not_expire_state(session: Session) -> None:
-    item = Amount3.create(value=Decimal(1))
-    assert item.value == Decimal(1)
-    session.execute(update(Amount3).values(value=Decimal("3.1239")))
-
-    assert item.value == Decimal("3.123")
-    assert inspect(item).attrs.value.loaded_value == Decimal("3.1239")
+@pytest.fixture
+def bulk_updated_amount(session: Session) -> Amount:
+    item = Amount.create(value=Decimal(1))
+    session.execute(update(Amount).values(value=Decimal("3.1239")))
+    return item
 
 
-@pytest.mark.usefixtures("session")
-def test_unsynchronized_update_keeps_loaded_value(session: Session) -> None:
-    item = Amount3.create(value=Decimal(1))
+def test_bulk_update_read_does_not_expire_state(bulk_updated_amount: Amount) -> None:
+    result = bulk_updated_amount.value
+
+    assert result == Decimal("3.123")
+    assert inspect(bulk_updated_amount).attrs.value.loaded_value == Decimal("3.1239")
+
+
+@pytest.fixture
+def unsynchronized_updated_amount(session: Session) -> Amount:
+    item = Amount.create(value=Decimal(1))
     session.execute(
-        update(Amount3).values(value=Decimal("3.1239")),
+        update(Amount).values(value=Decimal("3.1239")),
         execution_options={"synchronize_session": False},
     )
+    return item
 
-    assert item.value == Decimal(1)
+
+def test_unsynchronized_update_keeps_loaded_value(
+    unsynchronized_updated_amount: Amount,
+) -> None:
+    result = unsynchronized_updated_amount.value
+
+    assert result == Decimal(1)
+
+
+def test_assignment_converts_datetime_subclass_to_utc() -> None:
+    class PreciseDateTime(dt.datetime):
+        @property
+        def nanosecond(self) -> int:
+            return 789
+
+    value = PreciseDateTime(
+        2024,
+        1,
+        1,
+        2,
+        0,
+        0,
+        123456,
+        tzinfo=dt.timezone(dt.timedelta(hours=2)),
+    )
+
+    class MicrosecondBase(NormalizeOnRead, DeclarativeBase):
+        pass
+
+    class MicrosecondEvent(MicrosecondBase):
+        __tablename__ = "normalize_microsecond_event"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        value: Mapped[dt.datetime | None] = mapped_column(
+            UTCDateTime(microseconds=True),
+        )
+
+    event = MicrosecondEvent()
+
+    event.value = value
+
+    result = event.value
+    assert type(result) is PreciseDateTime
+    assert result == dt.datetime(2024, 1, 1, 0, 0, 0, 123456, tzinfo=dt.UTC)
+    assert result.tzinfo is dt.UTC
+
+
+def test_constructor_normalizes_datetime_to_utc() -> None:
+    value = dt.datetime(2024, 1, 1, 2, tzinfo=dt.timezone(dt.timedelta(hours=2)))
+
+    event = Event(value=value)
+
+    assert event.value == dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    assert event.value is not None
+    assert event.value.tzinfo is dt.UTC
+
+
+def test_assignment_accepts_none() -> None:
+    event = Event(value=dt.datetime(2024, 1, 1, tzinfo=dt.UTC))
+
+    event.value = None
+
+    assert event.value is None
+
+
+def test_seconds_precision_assignment_truncates_microseconds() -> None:
+    event = Event()
+
+    event.value = dt.datetime(
+        2024,
+        1,
+        1,
+        2,
+        0,
+        1,
+        123456,
+        tzinfo=dt.timezone(dt.timedelta(hours=2)),
+    )
+
+    assert event.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)
+
+
+def test_new_mapper_normalizes_datetime_assignment() -> None:
+    class LateBase(NormalizeOnRead, DeclarativeBase):
+        pass
+
+    class LateEvent(LateBase):
+        __tablename__ = "sqlalchemy_kit_test_late_event"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        value: Mapped[dt.datetime] = mapped_column(UTCDateTime())
+
+    event = LateEvent(value=dt.datetime(2024, 1, 1, 0, 0, 1, 123456, tzinfo=dt.UTC))
+
+    assert event.value == dt.datetime(2024, 1, 1, 0, 0, 1, tzinfo=dt.UTC)

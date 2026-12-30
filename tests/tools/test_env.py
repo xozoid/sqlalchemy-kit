@@ -5,8 +5,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 
-def test_env_setup_escapes_checkout_path(tmp_path: Path) -> None:
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
     repo = tmp_path / 'checkout $HOME `false` "quoted" \\path'
     repo.mkdir()
     git = shutil.which("git")
@@ -17,8 +20,8 @@ def test_env_setup_escapes_checkout_path(tmp_path: Path) -> None:
     )
     tools = repo / "tools"
     tools.mkdir()
-    script = tools / "env.sh"
-    shutil.copyfile(Path(__file__).resolve().parents[1] / "tools/env.sh", script)
+    source = Path(__file__).resolve().parents[2] / "tools/env.sh"
+    shutil.copyfile(source, tools / "env.sh")
     binaries = repo / "bin"
     binaries.mkdir()
     for name in ("uv", "vale", "npm"):
@@ -26,16 +29,21 @@ def test_env_setup_escapes_checkout_path(tmp_path: Path) -> None:
     activation = repo / ".venv/bin/activate"
     activation.parent.mkdir(parents=True)
     activation.write_text("export TEMPLATE_ACTIVATED=yes\n")
-    environment = {**os.environ, "PATH": f"{binaries}:{os.environ['PATH']}"}
-    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-        ["/bin/sh", str(script)],
-        cwd=repo,
-        env=environment,
-        check=True,
-    )
+    return repo
+
+
+def test_env_setup_activates_checkout_with_shell_metacharacters(repo: Path) -> None:
+    environment = {**os.environ, "PATH": f"{repo / 'bin'}:{os.environ['PATH']}"}
 
     result = subprocess.run(
-        ["/bin/sh", "-c", '. ./.env && printf "%s" "$TEMPLATE_ACTIVATED"'],
+        [
+            "/bin/sh",
+            "-c",
+            (
+                "/bin/sh tools/env.sh >/dev/null && "
+                '. ./.env && printf "%s" "$TEMPLATE_ACTIVATED"'
+            ),
+        ],
         cwd=repo,
         env=environment,
         check=True,

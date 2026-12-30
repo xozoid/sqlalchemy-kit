@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, assert_type, cast
+from typing import TYPE_CHECKING, assert_type
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.dialects import mssql
 
 from sqlalchemy_kit import (
@@ -19,7 +19,7 @@ from tests.models import Item
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import ScalarResult
-    from sqlalchemy.orm import ORMExecuteState, Session
+    from sqlalchemy.orm import Session
     from sqlalchemy.sql.elements import ClauseElement
 
     assert_type(to_dict(Session(), select(Item.id, Item.name)), dict[int, str])
@@ -54,39 +54,26 @@ def test_col0_returns_selected_values(session: Session) -> None:
     assert result == ["a", "b"]
 
 
-@pytest.fixture
-def observed_batch_sizes(session: Session) -> list[int | None]:
-    sizes: list[int | None] = []
-
-    def record(state: ORMExecuteState) -> None:
-        sizes.append(state.execution_options.get("yield_per"))
-
-    event.listen(session, "do_orm_execute", record)
-    return sizes
-
-
 @pytest.mark.usefixtures("items")
 @pytest.mark.parametrize("batch_size", [7, 100])
 def test_col0_uses_requested_batch_size(
     session: Session,
-    observed_batch_sizes: list[int | None],
+    observed_yield_per: list[int | None],
     batch_size: int,
 ) -> None:
-
     list(col0(session, select(Item.name), yield_per=batch_size))
 
-    assert observed_batch_sizes == [batch_size]
+    assert observed_yield_per == [batch_size]
 
 
 @pytest.mark.usefixtures("items")
 def test_col0_defaults_to_batch_size_100(
     session: Session,
-    observed_batch_sizes: list[int | None],
+    observed_yield_per: list[int | None],
 ) -> None:
-
     list(col0(session, select(Item.name)))
 
-    assert observed_batch_sizes == [100]
+    assert observed_yield_per == [100]
 
 
 @pytest.mark.usefixtures("items")
@@ -117,19 +104,15 @@ def test_first_empty_returns_none(session: Session) -> None:
 
 
 @pytest.mark.usefixtures("items")
-def test_first_limits_sql(session: Session) -> None:
-    statements: list[str] = []
-
-    def record(state: ORMExecuteState) -> None:
-        statement = cast("ClauseElement", state.statement)
-        compiled = statement.compile(compile_kwargs={"literal_binds": True})
-        statements.append(str(compiled))
-
-    event.listen(session, "do_orm_execute", record)
-
+def test_first_limits_sql(
+    session: Session,
+    observed_statements: list[ClauseElement],
+) -> None:
     first(session, select(Item.name))
 
-    assert "LIMIT 1" in statements[0].upper()
+    statement = observed_statements[0].compile(compile_kwargs={"literal_binds": True})
+
+    assert "LIMIT 1" in str(statement).upper()
 
 
 @pytest.mark.usefixtures("items")
@@ -154,18 +137,15 @@ def test_count_empty_model(session: Session) -> None:
 
 
 @pytest.mark.usefixtures("items")
-def test_any_compiles_for_sql_server(session: Session) -> None:
-    statements: list[str] = []
-
-    def record(state: ORMExecuteState) -> None:
-        statement = cast("ClauseElement", state.statement)
-        statements.append(str(statement.compile(dialect=mssql.dialect())))
-
-    event.listen(session, "do_orm_execute", record)
-
+def test_any_compiles_for_sql_server(
+    session: Session,
+    observed_statements: list[ClauseElement],
+) -> None:
     any_(session, select(Item.id))
 
-    assert "WHERE EXISTS" in statements[0].upper()
+    statement = observed_statements[0].compile(dialect=mssql.dialect())
+
+    assert "WHERE EXISTS" in str(statement).upper()
 
 
 @pytest.mark.usefixtures("items")
