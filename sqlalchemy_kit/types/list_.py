@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import operator
 from enum import Enum, IntEnum
-from types import GenericAlias
-from typing import TYPE_CHECKING, cast, override
+from types import GenericAlias, UnionType
+from typing import TYPE_CHECKING, cast, get_args, get_origin, override
 from urllib.parse import unquote_to_bytes
 
 from sqlalchemy import Text, and_, func, literal, or_, type_coerce
@@ -28,9 +28,15 @@ class _Comparator[T](_base.BaseComparator[list[T]]):
         token = typ.encode(value)
         padded = literal(",") + type_coerce(self.expr, Text()) + literal(",")
         # REPLACE is case-sensitive on both supported databases, unlike SQLite LIKE.
-        return func.length(func.replace(padded, f",{token},", "")) < func.length(
+        matches = func.length(func.replace(padded, f",{token},", "")) < func.length(
             padded,
         )
+        if not token:
+            return or_(
+                type_coerce(self.expr, Text()) == "%N",
+                and_(func.length(type_coerce(self.expr, Text())) > 0, matches),
+            )
+        return matches
 
     @override
     def contains(self, other: object, **kwargs: object) -> ColumnElement[bool]:
@@ -41,6 +47,9 @@ class _Comparator[T](_base.BaseComparator[list[T]]):
 
     def contains_any(self, *values: T) -> ColumnElement[bool]:
         """Match lists containing at least one supplied value.
+
+        Args:
+            *values: Elements to match.
 
         Returns:
             A SQL predicate.
@@ -55,6 +64,9 @@ class _Comparator[T](_base.BaseComparator[list[T]]):
 
     def contains_all(self, *values: T) -> ColumnElement[bool]:
         """Match lists containing every supplied value.
+
+        Args:
+            *values: Elements to match.
 
         Returns:
             A SQL predicate.
@@ -79,6 +91,12 @@ class List[T](BaseType, TypeDecorator[list[T]]):
     conversions; other types default to repr and the element type constructor.
     List mutations are tracked; changes inside elements require flag_modified.
     Membership compares encoded tokens and may require a table scan.
+
+    Nullable element types encode None as an empty token. With compact=True,
+    an element equal to its type's zero-argument value uses an empty token.
+    A single empty token is stored as %N to distinguish it from an empty list.
+    Nullable elements and compact cannot be combined. Compact requires a
+    zero-argument constructor and may discard distinctions such as negative zero.
     """
 
     impl = Text
@@ -94,18 +112,37 @@ class List[T](BaseType, TypeDecorator[list[T]]):
 
     def __init__(
         self,
-        element_type: type[T],
+        element_type: type[T] | UnionType,
         upgrader: Callable[[str], T] | None = None,
+        *,
+        compact: bool = False,
     ) -> None:
         """Configure the element type and optional element decoder.
 
+        Args:
+            element_type: Element class, optionally unioned with None.
+            upgrader: Convert stored element text into an element.
+            compact: Store values equal to the zero-argument element value as
+                empty tokens. The element type must support zero arguments.
+
         Raises:
             TypeError: The element type is not a class.
+            ValueError: Nullable elements and compact are both enabled.
         """
+        args = get_args(element_type) if get_origin(element_type) is UnionType else ()
+        n_arms = 2
+        nullable = bool(args) and type(None) in args and len(args) == n_arms
+        if nullable:
+            element_type = next(arg for arg in args if arg is not type(None))
         if not isinstance(cast("object", element_type), type):
             msg = "List requires an element type"
             raise TypeError(msg)
-        self.element_type = element_type
+        if nullable and compact:
+            msg = "List cannot combine nullable elements with compact"
+            raise ValueError(msg)
+        self.nullable = nullable
+        self.compact = compact
+        self.element_type = cast("type[T]", element_type)
         self.upgrader = upgrader
         super().__init__()
 
@@ -125,18 +162,25 @@ class List[T](BaseType, TypeDecorator[list[T]]):
     def encode(self, value: T) -> str:
         """Encode one element for storage and membership matching.
 
+        Args:
+            value: The element to encode.
+
         Returns:
             The percent encoding of the element's text.
 
         Raises:
             TypeError: The value does not have the configured element type.
         """
+        if value is None and self.nullable:
+            return ""
         if not isinstance(value, self.element_type):
             msg = f"List requires elements of type {self.element_type.__name__}"
             raise TypeError(msg)
         if self.element_type is int and isinstance(value, bool):
             msg = "List requires elements of type int"
             raise TypeError(msg)
+        if self.compact and value == self.element_type():
+            return ""
         if isinstance(value, IntEnum):
             raw = str(value.value)
         elif isinstance(value, Enum):
@@ -164,7 +208,7 @@ class List[T](BaseType, TypeDecorator[list[T]]):
             msg = "List requires a list"
             raise TypeError(msg)
         tokens = [self.encode(item) for item in value]
-        return ",".join(tokens)
+        return "%N" if tokens == [""] else ",".join(tokens)
 
     @override
     def process_result_value(
@@ -176,10 +220,17 @@ class List[T](BaseType, TypeDecorator[list[T]]):
             return None
         if not value:
             return []
-        return [
-            self._upgrade("" if encoded == "%" else unquote_to_bytes(encoded).decode())
-            for encoded in value.split(",")
-        ]
+        tokens = [""] if value == "%N" else value.split(",")
+        return [self._decode(encoded) for encoded in tokens]
+
+    def _decode(self, encoded: str) -> T:
+        if not encoded:
+            if self.nullable:
+                return cast("T", None)
+            if self.compact:
+                return self.element_type()
+        raw = "" if encoded == "%" else unquote_to_bytes(encoded).decode()
+        return self._upgrade(raw)
 
     def _upgrade(self, raw: str) -> T:
         if self.upgrader is not None:

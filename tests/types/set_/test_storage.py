@@ -128,3 +128,70 @@ def test_set_replacement_persists(session: Session) -> None:
     session.expire(row)
 
     assert row.integers == {2}
+
+
+@pytest.mark.parametrize(
+    ("values", "stored"),
+    [(set[int | None](), ""), ({None}, "%N"), ({None, 1}, ",1"), (None, None)],
+)
+def test_nullable_set_binds(
+    engine: Engine,
+    values: set[int | None] | None,
+    stored: str | None,
+) -> None:
+    result = Set[int | None](int | None).process_bind_param(values, engine.dialect)
+
+    assert result == stored
+
+
+@pytest.mark.parametrize(
+    ("stored", "values"),
+    [("", set[int | None]()), ("%N", {None}), (",1", {None, 1}), (None, None)],
+)
+def test_nullable_set_reads(
+    engine: Engine,
+    stored: str | None,
+    values: set[int | None] | None,
+) -> None:
+    result = Set[int | None](int | None).process_result_value(stored, engine.dialect)
+
+    assert result == values
+
+
+@pytest.mark.parametrize(
+    ("values", "stored"),
+    [(set[int](), ""), ({0}, "%N"), ({0, 1}, ",1"), (None, None)],
+)
+def test_compact_set_binds(
+    engine: Engine,
+    values: set[int] | None,
+    stored: str | None,
+) -> None:
+    result = Set(int, compact=True).process_bind_param(values, engine.dialect)
+
+    assert result == stored
+
+
+@pytest.mark.parametrize(
+    ("stored", "values"),
+    [("", set[int]()), ("%N", {0}), (",1", {0, 1}), (None, None)],
+)
+def test_compact_set_reads(
+    engine: Engine,
+    stored: str | None,
+    values: set[int] | None,
+) -> None:
+    result = Set(int, compact=True).process_result_value(stored, engine.dialect)
+
+    assert result == values
+
+
+def test_nullable_compact_set_rejected() -> None:
+    with pytest.raises(ValueError, match="cannot combine"):
+        Set[int | None](int | None, compact=True)
+
+
+def test_nullable_float_set_normalizes_negative_zero(engine: Engine) -> None:
+    result = Set[float | None](float | None).process_bind_param({-0.0}, engine.dialect)
+
+    assert result == "0.0"

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from types import GenericAlias
+from types import GenericAlias, UnionType
 from typing import TYPE_CHECKING, cast, override
 
 from sqlalchemy import Text
@@ -27,6 +27,8 @@ class Set[T](BaseType, TypeDecorator[set[T]]):
 
     Encoded elements are sorted for stable storage and SQL equality. In-place
     set mutations are tracked. Membership queries may require a table scan.
+    Nullable elements and compact storage follow the List encoding; they cannot
+    be combined. Compact storage requires a zero-argument constructor.
     """
 
     impl = Text
@@ -35,13 +37,27 @@ class Set[T](BaseType, TypeDecorator[set[T]]):
 
     def __init__(
         self,
-        element_type: type[T],
+        element_type: type[T] | UnionType,
         upgrader: Callable[[str], T] | None = None,
+        *,
+        compact: bool = False,
     ) -> None:
-        """Configure the element type and optional element decoder."""
-        self._codec = List(element_type, upgrader)
+        """Configure the element type and optional element decoder.
+
+        Args:
+            element_type: Element class, optionally unioned with None.
+            upgrader: Convert stored element text into an element.
+            compact: Store values equal to the zero-argument element value as
+                empty tokens. The element type must support zero arguments.
+
+        Raises:
+            TypeError: The element type is not a class.
+            ValueError: Nullable elements and compact are both enabled.
+        """  # ruff: ignore[extraneous-docstring-exception]
+        self._codec = List[T](element_type, upgrader, compact=compact)
         self.element_type = element_type
         self.upgrader = upgrader
+        self.compact = compact
         super().__init__()
 
     @staticmethod
@@ -60,11 +76,14 @@ class Set[T](BaseType, TypeDecorator[set[T]]):
     def encode(self, value: T) -> str:
         """Encode an element for storage and membership matching.
 
+        Args:
+            value: The element to encode.
+
         Returns:
             The encoded element.
         """
         # Equal floating-point zeros must have the same token in a set.
-        if self.element_type is float and isinstance(value, float) and not value:
+        if self._codec.element_type is float and isinstance(value, float) and not value:
             value = cast("T", 0.0)
         return self._codec.encode(value)
 
@@ -75,7 +94,8 @@ class Set[T](BaseType, TypeDecorator[set[T]]):
         if not isinstance(cast("object", value), set):
             msg = "Set requires a set"
             raise TypeError(msg)
-        return ",".join(sorted(self.encode(item) for item in value))
+        tokens = sorted(self.encode(item) for item in value)
+        return "%N" if tokens == [""] else ",".join(tokens)
 
     @override
     def process_result_value(

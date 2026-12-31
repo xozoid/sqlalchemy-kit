@@ -6,7 +6,7 @@ from enum import Enum, IntEnum
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import Text, select, text, type_coerce
+from sqlalchemy import Text, column, literal, select, text, type_coerce
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -316,3 +316,73 @@ def test_mutable_element_edit_persists_when_flagged(session: Session) -> None:
     session.expire(row)
 
     assert row.items == [Item(2)]
+
+
+@pytest.mark.parametrize(
+    ("values", "stored"),
+    [([], ""), ([None], "%N"), ([None, 1, None], ",1,")],
+)
+def test_nullable_elements_bind(
+    engine: Engine,
+    values: list[int | None],
+    stored: str,
+) -> None:
+    result = List[int | None](int | None).process_bind_param(values, engine.dialect)
+
+    assert result == stored
+
+
+@pytest.mark.parametrize(
+    ("stored", "values"),
+    [("", []), ("%N", [None]), (",1,", [None, 1, None])],
+)
+def test_nullable_elements_read(
+    engine: Engine,
+    stored: str,
+    values: list[int | None],
+) -> None:
+    result = List[int | None](int | None).process_result_value(stored, engine.dialect)
+
+    assert result == values
+
+
+@pytest.mark.parametrize(
+    ("values", "stored"),
+    [([], ""), ([0], "%N"), ([0, 1, 0], ",1,")],
+)
+def test_compact_elements_bind(engine: Engine, values: list[int], stored: str) -> None:
+    result = List(int, compact=True).process_bind_param(values, engine.dialect)
+
+    assert result == stored
+
+
+@pytest.mark.parametrize(
+    ("stored", "values"),
+    [("", []), ("%N", [0]), (",1,", [0, 1, 0])],
+)
+def test_compact_elements_read(engine: Engine, stored: str, values: list[int]) -> None:
+    result = List(int, compact=True).process_result_value(stored, engine.dialect)
+
+    assert result == values
+
+
+def test_nullable_compact_rejected() -> None:
+    with pytest.raises(ValueError, match="cannot combine"):
+        List[int | None](int | None, compact=True)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [("", False), ("%N", True), ("1,", True), ("1", False)],
+)
+def test_nullable_membership(engine: Engine, stored: str, expected: bool) -> None:
+    typ = List[int | None](int | None)
+    expression = column("values", typ).contains(None)
+    statement = select(expression).select_from(
+        select(literal(stored).label("values")).subquery(),
+    )
+
+    with engine.connect() as connection:
+        result = connection.scalar(statement)
+
+    assert result is expected
