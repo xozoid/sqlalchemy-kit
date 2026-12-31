@@ -189,6 +189,29 @@ a statement without an existing limit or fetch clause: `first()` replaces either
 limit of one. `any_(session, statement)` checks whether a statement has rows.
 `count(session, Model, *criteria)` counts matching model rows with a direct aggregate.
 
+## String constraints
+
+Use `string_constraints()` in table arguments to add database checks independently of
+any declarative base. Every check is optional:
+
+```python
+from sqlalchemy_kit import string_constraints
+
+
+class User(Base):
+    __tablename__ = "user"
+    __table_args__ = (
+        *string_constraints("name", min_length=2, max_length=80, trim=True),
+        *string_constraints("email", lowercase=True),
+    )
+```
+
+Lengths count database characters and include their bounds. `trim=True` rejects leading
+or trailing ASCII spaces. `lowercase=True` and `uppercase=True` use the database's case
+conversion and collation; SQLite's built-in case conversion handles ASCII only.
+Configure the column separately to disallow SQL NULL, which passes checks. Constraint
+names can be supplied by a SQLAlchemy metadata naming convention.
+
 ## Column types
 
 `sqlalchemy_kit.types` provides independent SQLAlchemy types:
