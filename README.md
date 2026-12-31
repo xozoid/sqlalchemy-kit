@@ -212,6 +212,27 @@ conversion and collation; SQLite's built-in case conversion handles ASCII only.
 Configure the column separately to disallow SQL NULL, which passes checks. Constraint
 names can be supplied by a SQLAlchemy metadata naming convention.
 
+Use `clean_string()` in an ORM validator to normalize assigned values before the
+database checks them:
+
+```python
+from sqlalchemy import orm
+from sqlalchemy_kit import clean_string
+
+
+class User(Base):
+    # Define mapped columns and table constraints here.
+
+    @orm.validates("email")
+    def clean_email(self, key: str, value: str | None) -> str | None:
+        return clean_string(value, trim=True, lowercase=True)
+```
+
+The cleaner preserves `None`, trims only ASCII spaces, and uses Python's Unicode case
+conversion. Database case conversion and collation may differ, so a cleaned value can
+still fail a check. The cleaner doesn't change or validate lengths. ORM validators run
+on normal attribute assignment; database checks also protect other write paths.
+
 ## Column types
 
 `sqlalchemy_kit.types` provides independent SQLAlchemy types:

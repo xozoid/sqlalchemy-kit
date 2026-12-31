@@ -17,6 +17,38 @@ def _validate_lengths(min_length: int | None, max_length: int | None) -> None:
         raise ValueError(msg)
 
 
+def clean_string(
+    value: str | None,
+    *,
+    trim: bool = False,
+    lowercase: bool = False,
+    uppercase: bool = False,
+) -> str | None:
+    """Clean a string for assignment to a mapped attribute.
+
+    Trim removes ASCII spaces. Case conversion uses Python's Unicode rules,
+    which may differ from the database's case conversion.
+
+    Returns:
+        The cleaned value, or None if the input is None.
+
+    Raises:
+        ValueError: If both case conversions are enabled.
+    """
+    if lowercase and uppercase:
+        msg = "lowercase and uppercase cannot both be enabled"
+        raise ValueError(msg)
+    if value is None:
+        return None
+    if trim:
+        value = value.strip(" ")
+    if lowercase:
+        value = value.lower()
+    if uppercase:
+        value = value.upper()
+    return value
+
+
 def string_constraints(  # ruff: ignore[too-many-parameters]
     name: str,
     *,

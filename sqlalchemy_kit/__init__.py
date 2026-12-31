@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy_kit._version import __version__
-from sqlalchemy_kit.constraints import string_constraints
+from sqlalchemy_kit.constraints import clean_string, string_constraints
 from sqlalchemy_kit.crud import CRUDMixin
 from sqlalchemy_kit.engine import (
     configure_all,
@@ -28,6 +28,7 @@ __all__ = [
     "SessionProvider",
     "__version__",
     "any_",
+    "clean_string",
     "col0",
     "configure_all",
     "configure_sqlite_foreign_keys",
