@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import literal, select, union_all
@@ -29,4 +28,8 @@ class DistinctHappyPath:
 
         result = list(connection.scalars(select(rows.c.value).distinct()))
 
-        assert Counter(result) == Counter(distinct_values)
+        assert len(result) == len(distinct_values)
+        assert all(
+            result.count(value) == distinct_values.count(value)
+            for value in distinct_values
+        )
