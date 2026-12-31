@@ -74,6 +74,23 @@ def test_comparison_scales_mixed_precision_columns(engine_sqlite: Engine) -> Non
     assert result is True
 
 
+@pytest.mark.parametrize(("operation", "expected"), [("in_", True), ("not_in", False)])
+def test_membership_accepts_subquery(
+    engine_sqlite: Engine,
+    operation: str,
+    expected: bool,
+) -> None:
+    value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+    timestamp = literal(value, UTCDateTime())
+    values = select(literal(value, UTCDateTime()))
+    expression = getattr(timestamp, operation)(values)
+
+    with engine_sqlite.connect() as connection:
+        result = connection.scalar(select(expression))
+
+    assert result is expected
+
+
 @pytest.mark.parametrize("seconds_on_left", [False, True])
 @pytest.mark.parametrize("operation", ["is_distinct_from", "is_not_distinct_from"])
 @pytest.mark.parametrize("case", ["equal", "different", "one_null", "both_null"])

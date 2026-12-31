@@ -45,6 +45,22 @@ def test_membership_aligns_precisions(
     assert result is expected
 
 
+@pytest.mark.parametrize(("operation", "expected"), [("in_", True), ("not_in", False)])
+def test_membership_accepts_subquery(
+    connection: Connection,
+    operation: str,
+    expected: bool,
+) -> None:
+    value = Decimal("1.25")
+    left = literal(value, Fixed(2))
+    values = select(literal(value, Fixed(2)))
+    expression = getattr(left, operation)(values)
+
+    result = connection.scalar(select(expression))
+
+    assert result is expected
+
+
 @pytest.mark.parametrize("operation", ["in_", "not_in"])
 @pytest.mark.parametrize("left_value", [Decimal("1.25"), None])
 def test_membership_with_null_preserves_unknown(

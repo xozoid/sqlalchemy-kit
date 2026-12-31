@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable
-
     from sqlalchemy.engine import Connection
     from sqlalchemy.sql.elements import ColumnElement
 
@@ -22,9 +20,9 @@ class ContainsHappyPath:
         left_sql: ColumnElement[object],
         right_input: object,
     ) -> None:
-        python_values = {cast("Hashable", right_py)}
+        python_values = [right_py]
         expected = left_py in python_values
-        sql_values = {cast("Hashable", right_input)}
+        sql_values = [right_input]
 
         result = connection.scalar(select(left_sql.in_(sql_values)))
 
@@ -42,9 +40,9 @@ class NotContainsHappyPath:
         left_sql: ColumnElement[object],
         right_input: object,
     ) -> None:
-        python_values = {cast("Hashable", right_py)}
+        python_values = [right_py]
         expected = left_py not in python_values
-        sql_values = {cast("Hashable", right_input)}
+        sql_values = [right_input]
 
         result = connection.scalar(select(left_sql.not_in(sql_values)))
 

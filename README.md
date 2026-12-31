@@ -235,6 +235,39 @@ on normal attribute assignment; database checks also protect other write paths.
 
 ## Column types
 
+`List(float)` stores an ordered list of floats. Built-in strings, booleans, integers,
+floats, enums, and integer enums have default conversions. Booleans use `0` and `1`;
+floats retain their decimal representation and the sign of negative zero. Other types
+use `repr` for storage and their constructor for reading. Pass `upgrader=` to override
+conversion from stored text. Empty text represents an empty list and SQL `NULL`
+represents `None`. Lists preserve duplicates. In-place list edits such as `append` and
+element replacement are tracked automatically. Changes inside a mutable element aren't
+tracked; mark the column after editing an element:
+
+```python
+from sqlalchemy.orm.attributes import flag_modified
+
+record.items[0].name = "updated"
+flag_modified(record, "items")
+```
+
+Call `flag_modified` before a flush or commit. The column must have a loaded value.
+
+`Set(float)` uses the same element conversions for sets. It stores elements in a stable
+order so SQL equality works regardless of insertion order, and tracks in-place changes
+such as `add` and `discard`. Equal positive and negative floating-point zeros share an
+encoding. Like lists, sets compare encoded values in SQL; custom conversions must encode
+equal values consistently. Set elements must support hashing.
+
+Use `column.contains(member)` to query membership without loading rows. Combine
+predicates with SQLAlchemy's `or_` or `and_` for multiple members. `in_` compares the
+whole column against a collection. Membership compares encoded values, so equal values
+with different encodings don't match. It uses a parameterized SQL expression that can
+scan the table. The storage format is an implementation detail; existing columns need
+migration before adopting this type. Values written with an older encoding must also be
+rewritten for equality and membership queries. SQL ordering comparisons and ordering
+expressions aren't supported.
+
 `sqlalchemy_kit.types` provides independent SQLAlchemy types:
 
 - `UTCDateTime()` rejects naive input, normalizes mapped values to UTC, and truncates
