@@ -9,6 +9,7 @@ from sqlalchemy_kit.engine import (
     configure_utc_timezone,
 )
 from sqlalchemy_kit.lookup import LookupMixin
+from sqlalchemy_kit.representation import RepresentationMixin
 from sqlalchemy_kit.results import (
     ResultStream,
     any_,
@@ -23,6 +24,7 @@ from sqlalchemy_kit.session import SessionMixin, SessionProvider
 __all__ = [
     "CRUDMixin",
     "LookupMixin",
+    "RepresentationMixin",
     "ResultStream",
     "SessionMixin",
     "SessionProvider",

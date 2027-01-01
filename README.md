@@ -49,6 +49,38 @@ at a time, so overlapping independent writes can fail with a lock error. SQLite
 transaction configuration also affects savepoint behavior; start a real outer write or
 configure explicit transaction control before relying on an enclosing rollback.
 
+## Instance representation
+
+`RepresentationMixin` provides an opt-in representation of mapped instances. List only
+fields that are safe to expose in logs and debugging output:
+
+```python
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy_kit import RepresentationMixin
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(RepresentationMixin, Base):
+    __tablename__ = "user"
+    __repr_fields__ = ("id", "name")
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    password_hash: Mapped[str]
+
+
+assert repr(User(id=1234, name="Arst")) == "<User(id=1234, name='Arst')>"
+```
+
+The default field list is empty. Only selected mapped column attributes already present
+on the instance are shown; unloaded, expired, missing, and relationship attributes are
+omitted without issuing queries. This also works for transient and detached instances.
+Selected values use their normal Python representation, so never select credentials or
+other sensitive data. The mixin doesn't change equality or hashing.
+
 ## Development setup
 
 Install Git, Python 3.12 or later, [uv](https://docs.astral.sh/uv/), Node.js 24 or later
