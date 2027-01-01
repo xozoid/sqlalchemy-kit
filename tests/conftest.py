@@ -24,6 +24,7 @@ from sqlalchemy_kit.types import Fixed
 from tests.models import Base, Item
 
 if TYPE_CHECKING:
+    import time_machine
     from _pytest.fixtures import FixtureRequest
     from psycopg import Connection as PsycopgConnection
     from pytest_postgresql.executors.proc import PostgreSQLExecutor
@@ -310,3 +311,29 @@ def observed_statements(session: Session) -> list[ClauseElement]:
 
     event.listen(session, "do_orm_execute", record)
     return statements
+
+
+@pytest.fixture
+def utc() -> dt.datetime:
+    """Get current time in UTC.
+
+    Returns:
+        datetime
+
+    """
+    return dt.datetime.now(dt.UTC)
+
+
+@pytest.fixture
+def utc_frozen(
+    utc: dt.datetime,
+    time_machine: time_machine.TimeMachineFixture,
+) -> dt.datetime:
+    """Get current time in UTC and freeze it.
+
+    Returns:
+        datetime
+
+    """
+    time_machine.move_to(utc, tick=False)
+    return utc
