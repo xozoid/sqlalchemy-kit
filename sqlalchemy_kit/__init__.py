@@ -20,6 +20,7 @@ from sqlalchemy_kit.results import (
     to_dict_tuple,
 )
 from sqlalchemy_kit.session import SessionMixin, SessionProvider
+from sqlalchemy_kit.timestamps import TimestampMixin, create_timestamp_triggers
 
 __all__ = [
     "CRUDMixin",
@@ -28,6 +29,7 @@ __all__ = [
     "ResultStream",
     "SessionMixin",
     "SessionProvider",
+    "TimestampMixin",
     "__version__",
     "any_",
     "clean_string",
@@ -36,6 +38,7 @@ __all__ = [
     "configure_sqlite_foreign_keys",
     "configure_utc_timezone",
     "count",
+    "create_timestamp_triggers",
     "first",
     "string_constraints",
     "to_dict",

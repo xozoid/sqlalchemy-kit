@@ -81,6 +81,79 @@ omitted without issuing queries. This also works for transient and detached inst
 Selected values use their normal Python representation, so never select credentials or
 other sensitive data. The mixin doesn't change equality or hashing.
 
+## Timestamps
+
+`TimestampMixin` adds non-null UTC-aware `created_at` and `updated_at` columns to any
+declarative model. It includes `NormalizeOnRead` and works independently of the session
+and CRUD helpers:
+
+```python
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy_kit import TimestampMixin
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Document(TimestampMixin, Base):
+    __tablename__ = "document"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str]
+
+
+Base.metadata.create_all(engine)
+```
+
+Database defaults set both columns to statement time on insert. Explicit insert values
+are allowed for imports. An actual database trigger sets `updated_at` on every SQL
+UPDATE, including no-op updates, bulk ORM updates, Core statements, and writes from
+other applications. Updates don't automatically change `created_at`; explicit changes
+are allowed. Triggers persist in the database and don't require this package in the
+writing application. The mixin doesn't commit, roll back, or manage sessions.
+
+SQLite and PostgreSQL are supported; other dialects raise `CompileError` during table
+creation. Both columns use `UTCDateTime(microseconds=True)`: `BIGINT` Unix microseconds.
+PostgreSQL uses statement time, rather than transaction start time, and SQLite has
+millisecond clock precision. Rapid updates can have identical timestamps; these fields
+aren't version counters. In joined-table inheritance, only updates to the table
+containing the timestamp columns change `updated_at`.
+
+Normal ORM flushes mark `updated_at` as server-generated. Refresh instances after bulk
+or external writes before reading timestamps. SQLite uses an AFTER UPDATE trigger, so
+UPDATE RETURNING, including ORM eager defaults, can return the value from before the
+trigger ran. Call `session.refresh(document)` to read the final value in that case.
+PostgreSQL uses a BEFORE UPDATE trigger and returns the final value. See SQLAlchemy's
+[trigger-generated value guidance](https://docs.sqlalchemy.org/en/20/orm/persistence_techniques.html#case-2-table-includes-trigger-generated-values-which-are-not-compatible-with-returning).
+
+### Existing tables and migrations
+
+`create_all()` installs triggers only when creating a table. It doesn't alter existing
+tables or repair missing triggers. Migration tools such as Alembic don't automatically
+include these custom DDL listeners in generated migrations. Add both non-null columns,
+backfill existing rows, set their database insert defaults, and install the update
+trigger explicitly in the migration:
+
+```python
+from typing import cast
+from sqlalchemy import Table
+from sqlalchemy_kit import create_timestamp_triggers
+
+# After migrating the columns and their defaults, using a migration connection:
+create_timestamp_triggers(cast(Table, Document.__table__), connection)
+```
+
+Call the installer once per existing table; it doesn't replace installed triggers.
+SQLite defaults use integer Unix microseconds computed from `strftime('%s', 'now')` and
+the millisecond fraction from `strftime('%f', 'now')`. PostgreSQL defaults use
+`CAST(floor(extract(epoch FROM statement_timestamp()) * 1000000) AS BIGINT)`. Convert
+existing timestamps to these units before adopting the mixin; reusing a column stored in
+seconds or native SQL timestamps requires a data migration. Review generated migration
+SQL and retain the defaults and triggers in schema backups. Dropping a mapped table
+through SQLAlchemy removes its PostgreSQL trigger function as well; migrations that
+issue raw DROP TABLE must also remove the function created by the installer.
+
 ## Development setup
 
 Install Git, Python 3.12 or later, [uv](https://docs.astral.sh/uv/), Node.js 24 or later

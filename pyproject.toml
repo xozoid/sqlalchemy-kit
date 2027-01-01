@@ -45,6 +45,7 @@ test = [
   "pytest-postgresql==11.0.0",
   "pytest-xdist==3.9.0",
   "pytest==9.2.0",
+  "time-machine==3.6.0",
 ]
 types = ["basedpyright==1.40.3", { include-group = "test" }]
 
@@ -91,6 +92,11 @@ select = ["ALL"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+# SQLAlchemy evaluates column annotations on models and normalization mixins.
+[tool.ruff.lint.flake8-type-checking.runtime-evaluated-base-classes]
+"sqlalchemy.orm.DeclarativeBase" = "ambiguous"
+"sqlalchemy_kit.types.NormalizeOnRead" = "ambiguous"
 
 [tool.ruff.lint.isort]
 required-imports = ["from __future__ import annotations"]
