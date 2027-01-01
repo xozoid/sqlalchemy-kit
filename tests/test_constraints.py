@@ -14,13 +14,26 @@ if TYPE_CHECKING:
 
 
 class Options(TypedDict):
-    """Optional arguments to the constraint factory."""
-
     min_length: NotRequired[int]
     max_length: NotRequired[int]
     trim: NotRequired[bool]
     lowercase: NotRequired[bool]
     uppercase: NotRequired[bool]
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str | None]
+
+    @validates("email")
+    def clean_email(self, _key: str, value: str | None) -> str | None:  # ruff: ignore[unused-self]
+        return clean_string(value, trim=True, lowercase=True)
 
 
 @pytest.mark.parametrize(
@@ -38,15 +51,14 @@ def test_clean_string(
     options: Options,
     expected: str | None,
 ) -> None:
-    assert (
-        clean_string(
-            value,
-            trim=options.get("trim", False),
-            lowercase=options.get("lowercase", False),
-            uppercase=options.get("uppercase", False),
-        )
-        == expected
+    result = clean_string(
+        value,
+        trim=options.get("trim", False),
+        lowercase=options.get("lowercase", False),
+        uppercase=options.get("uppercase", False),
     )
+
+    assert result == expected
 
 
 def test_clean_string_rejects_conflicting_options() -> None:
@@ -55,48 +67,22 @@ def test_clean_string_rejects_conflicting_options() -> None:
 
 
 def test_clean_string_in_orm_validator() -> None:
-    class Base(DeclarativeBase):
-        pass
-
-    class User(Base):
-        __tablename__ = "users"
-        id: Mapped[int] = mapped_column(primary_key=True)
-        email: Mapped[str | None]
-
-        @validates("email")
-        def clean_email(self, _key: str, value: str | None) -> str | None:  # ruff: ignore[unused-self]
-            return clean_string(value, trim=True, lowercase=True)
-
     user = User(email=" EXAMPLE ")
+
     assert user.email == "example"
+
+
+def test_orm_validator_accepts_none_assignment() -> None:
+    user = User(email="example")
+
     user.email = None
+
     assert user.email is None
 
 
-@pytest.mark.parametrize(
-    ("options", "value", "valid"),
-    [
-        ({}, " a ", True),
-        ({"min_length": 2}, "a", False),
-        ({"min_length": 2}, "ab", True),
-        ({"max_length": 2}, "abc", False),
-        ({"max_length": 2}, "ab", True),
-        ({"trim": True}, " a", False),
-        ({"trim": True}, "a ", False),
-        ({"trim": True}, "a b", True),
-        ({"lowercase": True}, "ABC", False),
-        ({"lowercase": True}, "abc", True),
-        ({"uppercase": True}, "abc", False),
-        ({"uppercase": True}, "ABC", True),
-        ({"min_length": 2}, None, True),
-    ],
-)
-def test_string_constraints(
-    engine: Engine,
-    options: Options,
-    value: str | None,
-    valid: bool,
-) -> None:
+@pytest.fixture
+def string_table(request: pytest.FixtureRequest, engine: Engine) -> Table:
+    options: Options = request.param
     metadata = MetaData()
     table = Table(
         "strings",
@@ -106,13 +92,50 @@ def test_string_constraints(
         *string_constraints("select", **options),
     )
     metadata.create_all(engine)
+    return table
 
+
+@pytest.mark.parametrize(
+    ("string_table", "value"),
+    [
+        ({}, " a "),
+        ({"min_length": 2}, "ab"),
+        ({"max_length": 2}, "ab"),
+        ({"trim": True}, "a b"),
+        ({"lowercase": True}, "abc"),
+        ({"uppercase": True}, "ABC"),
+        ({"min_length": 2}, None),
+    ],
+    indirect=["string_table"],
+)
+def test_string_constraints_accept_valid_values(
+    engine: Engine,
+    string_table: Table,
+    value: str | None,
+) -> None:
     with engine.begin() as connection:
-        if valid:
-            connection.execute(insert(table).values({"select": value}))
-        else:
-            with pytest.raises(IntegrityError):
-                connection.execute(insert(table).values({"select": value}))
+        connection.execute(insert(string_table).values({"select": value}))
+
+
+@pytest.mark.parametrize(
+    ("string_table", "value"),
+    [
+        ({"min_length": 2}, "a"),
+        ({"max_length": 2}, "abc"),
+        ({"trim": True}, " a"),
+        ({"trim": True}, "a "),
+        ({"lowercase": True}, "ABC"),
+        ({"uppercase": True}, "abc"),
+    ],
+    indirect=["string_table"],
+)
+def test_string_constraints_reject_invalid_values(
+    engine: Engine,
+    string_table: Table,
+    value: str,
+) -> None:
+    with engine.begin() as connection, pytest.raises(IntegrityError):
+        connection.execute(insert(string_table).values({"select": value}))
 
 
 @pytest.mark.parametrize(

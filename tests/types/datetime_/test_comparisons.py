@@ -8,18 +8,27 @@ from sqlalchemy import literal, select
 from sqlalchemy.sql import operators as sql_operators
 
 from sqlalchemy_kit.types import UTCDateTime
+from tests.types.happy_paths._base import ordered_operands
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
     from sqlalchemy.sql.operators import OperatorType
 
+_EQUAL = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
+_NAIVE = _EQUAL.replace(tzinfo=None)
 
-@pytest.mark.parametrize("naive_on_left", [False, True])
-def test_compare_values_rejects_naive_datetimes(naive_on_left: bool) -> None:
-    aware = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
-    naive = aware.replace(tzinfo=None)
-    left, right = (naive, aware) if naive_on_left else (aware, naive)
 
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        pytest.param(_NAIVE, _EQUAL, id="naive-left"),
+        pytest.param(_EQUAL, _NAIVE, id="naive-right"),
+    ],
+)
+def test_compare_values_rejects_naive_datetimes(
+    left: dt.datetime,
+    right: dt.datetime,
+) -> None:
     result = UTCDateTime().compare_values(left, right)
 
     assert result is False
@@ -91,30 +100,37 @@ def test_membership_accepts_subquery(
     assert result is expected
 
 
-@pytest.mark.parametrize("seconds_on_left", [False, True])
-@pytest.mark.parametrize("operation", ["is_distinct_from", "is_not_distinct_from"])
-@pytest.mark.parametrize("case", ["equal", "different", "one_null", "both_null"])
+@pytest.mark.parametrize(
+    "seconds_on_left",
+    [True, False],
+    ids=["seconds-left", "microseconds-left"],
+)
+@pytest.mark.parametrize(
+    ("seconds_value", "microseconds_value", "operation", "expected"),
+    [
+        (_EQUAL, _EQUAL, "is_distinct_from", False),
+        (_EQUAL, _EQUAL, "is_not_distinct_from", True),
+        (_EQUAL, _EQUAL + dt.timedelta(seconds=1), "is_distinct_from", True),
+        (_EQUAL, _EQUAL + dt.timedelta(seconds=1), "is_not_distinct_from", False),
+        (None, _EQUAL, "is_distinct_from", True),
+        (None, _EQUAL, "is_not_distinct_from", False),
+        (None, None, "is_distinct_from", False),
+        (None, None, "is_not_distinct_from", True),
+    ],
+)
 def test_identity_scales_mixed_precision_columns(
     engine_sqlite: Engine,
     seconds_on_left: bool,
+    seconds_value: dt.datetime | None,
+    microseconds_value: dt.datetime | None,
     operation: str,
-    case: str,
+    expected: bool,
 ) -> None:
-    value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
-    seconds_value = None if case in {"one_null", "both_null"} else value
-    microseconds_value = (
-        None
-        if case == "both_null"
-        else value + dt.timedelta(seconds=case == "different")
-    )
     seconds = literal(seconds_value, UTCDateTime())
     microseconds = literal(microseconds_value, UTCDateTime(microseconds=True))
-    left, right = (
-        (seconds, microseconds) if seconds_on_left else (microseconds, seconds)
-    )
+    left, right = ordered_operands(seconds, microseconds, reverse=not seconds_on_left)
 
     with engine_sqlite.connect() as connection:
         result = connection.scalar(select(getattr(left, operation)(right)))
 
-    distinct = case in {"different", "one_null"}
-    assert result is (distinct if operation == "is_distinct_from" else not distinct)
+    assert result is expected

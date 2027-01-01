@@ -38,12 +38,12 @@ _binary_cases = pytest.mark.parametrize(
 )
 
 
-def ordered_operands(
-    left: object,
-    right: object,
+def ordered_operands[T](
+    left: T,
+    right: T,
     *,
     reverse: bool,
-) -> tuple[object, object]:
+) -> tuple[T, T]:
     """Return operands in the order used by the operation."""
     return (right, left) if reverse else (left, right)
 

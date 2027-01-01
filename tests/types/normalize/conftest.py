@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 from decimal import Decimal
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,6 +55,15 @@ class LateChildProtocol(ModelProtocol, Protocol):
 
 class NodeProtocol(ModelProtocol, Protocol):
     parent_id: int | None
+
+
+class PendingAssignment(NamedTuple):
+    """Describe the state produced by a persisted reassignment."""
+
+    item: Amount | Event
+    raw: object
+    normalized: object
+    normalize: MagicMock
 
 
 @pytest.fixture
@@ -285,7 +294,7 @@ def normalize_spy() -> Iterator[MagicMock]:
 def pending_assignment(
     request: pytest.FixtureRequest,
     session: Session,
-) -> Iterator[tuple[Amount | Event, object, object, MagicMock]]:
+) -> Iterator[PendingAssignment]:
     model, original, replacement, normalized, normalizer = request.param
     with patch.object(
         normalizer,
@@ -300,7 +309,7 @@ def pending_assignment(
         assert loaded is not None
         normalize.reset_mock()
         loaded.value = replacement
-        yield loaded, replacement, normalized, normalize
+        yield PendingAssignment(loaded, replacement, normalized, normalize)
 
 
 @pytest.fixture
