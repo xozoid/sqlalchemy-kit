@@ -80,13 +80,16 @@ CI checks that `sync-with-uv` leaves tracked files unchanged on every pull reque
 
 ## Agent instructions and skills
 
-Persistent repository guidance lives in the root `AGENTS.md`. Focused, task-specific
-Agent Skills live under `.agents/skills/`; each skill has a `SKILL.md` with metadata
-that helps compatible agents discover when to use it. `AGENTS.md` describes project-wide
-expectations, while skills provide checklists for particular tasks. Contributors can
-extend or maintain skills by adding a narrowly scoped directory and a valid `SKILL.md`,
-then updating its instructions when project workflows change. See the
-[Agent Skills specification](https://agentskills.io/specification) for the format.
+Persistent repository guidance lives in the root `AGENTS.md`, with test-specific
+guidance in `tests/AGENTS.md`. This document remains the reference for setup and check
+commands. Personal workflow preferences and host-specific setup belong in global agent
+guidance. Focused, task-specific Agent Skills live under `.agents/skills/`; each skill
+has a `SKILL.md` with metadata that helps compatible agents discover when to use it.
+`AGENTS.md` describes project-wide expectations, while skills provide checklists for
+particular tasks. Contributors can extend or maintain skills by adding a narrowly scoped
+directory and a valid `SKILL.md`, then updating its instructions when project workflows
+change. See the [Agent Skills specification](https://agentskills.io/specification) for
+the format.
 
 Projects created from this template should set the `Template-Revision` field in
 `.agents/skills/update-from-template/HISTORY.md` to the full upstream commit SHA used at
