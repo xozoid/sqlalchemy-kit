@@ -102,6 +102,27 @@ def copied_table(
 
 
 @pytest.fixture
+def translated_table(
+    request: pytest.FixtureRequest,
+    connection: Connection,
+) -> Iterator[Table]:
+    source, target = cast("tuple[str | None, str | None]", request.param)
+    if target is not None:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql(
+                'ATTACH DATABASE ":memory:" AS "timestamp tenant"',
+            )
+        else:
+            connection.execute(CreateSchema(target))
+    connection.execution_options(schema_translate_map={source: target})
+    metadata = MetaData(schema=source)
+    table = cast("Table", Item.__table__).to_metadata(metadata)
+    metadata.create_all(connection)
+    yield table
+    metadata.drop_all(connection)
+
+
+@pytest.fixture
 def reflected_table(connection: Connection, tables: MetaData) -> Table:
     # Reflection intentionally has no mixin DDL listeners.
     table = Table("timestamp_other", MetaData(), autoload_with=connection)
@@ -253,12 +274,12 @@ def test_update_uses_new_composite_primary_key(session: Session) -> None:
     assert result.updated_at > PAST
 
 
+@pytest.mark.parametrize("engine", ["engine_sqlite"], indirect=True)
 def test_sqlite_recursive_triggers_terminate(
     item: Item,
-    connection_sqlite: Connection,
+    connection: Connection,
 ) -> None:
-    item = Item.create(id=1, name="before", created_at=PAST, updated_at=PAST)
-    connection_sqlite.exec_driver_sql("PRAGMA recursive_triggers = ON")
+    connection.exec_driver_sql("PRAGMA recursive_triggers = ON")
 
     Item.update_all({"name": "after"})
 
@@ -330,6 +351,27 @@ def test_copied_table_installs_triggers(
     connection.execute(copied_table.update().values(name="after"))
 
     value = connection.scalar(select(copied_table.c.updated_at))
+    assert isinstance(value, dt.datetime)
+    assert value > PAST
+
+
+@pytest.mark.parametrize(
+    "translated_table",
+    [(None, "timestamp tenant"), ("logical", "timestamp tenant"), ("logical", None)],
+    indirect=True,
+    ids=["default-to-named", "named-to-named", "named-to-default"],
+)
+def test_translated_table_recreates_triggers(
+    connection: Connection,
+    translated_table: Table,
+) -> None:
+    translated_table.drop(connection)
+
+    translated_table.create(connection)
+
+    connection.execute(translated_table.insert().values(name="before", updated_at=PAST))
+    connection.execute(translated_table.update().values(name="after"))
+    value = connection.scalar(select(translated_table.c.updated_at))
     assert isinstance(value, dt.datetime)
     assert value > PAST
 

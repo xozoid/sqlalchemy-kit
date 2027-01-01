@@ -45,13 +45,18 @@ def _postgres_now(_element: _UTCNow, _compiler: SQLCompiler, **_kw: object) -> s
     return "CAST(floor(extract(epoch FROM statement_timestamp()) * 1000000) AS BIGINT)"
 
 
-def _function_name(table: Table, connection: Connection) -> str:
+def _qualified_name(name: str, table: Table, connection: Connection) -> str:
     preparer = connection.dialect.identifier_preparer
-    digest = sha256(table.name.encode()).hexdigest()[:16]
-    name = preparer.quote(f"_sak_timestamps_{digest}")
-    if table.schema is not None:
-        name = f"{preparer.quote_schema(table.schema)}.{name}"
+    name = preparer.quote(name)
+    schema = connection.schema_for_object(table)
+    if schema is not None:
+        name = f"{preparer.quote_schema(schema)}.{name}"
     return name
+
+
+def _function_name(table: Table, connection: Connection) -> str:
+    digest = sha256(table.name.encode()).hexdigest()[:16]
+    return _qualified_name(f"_sak_timestamps_{digest}", table, connection)
 
 
 def create_timestamp_triggers(
@@ -67,12 +72,10 @@ def create_timestamp_triggers(
     and transaction. New mapped tables install these triggers automatically.
     """
     preparer = connection.dialect.identifier_preparer
-    name = preparer.format_table(table)
+    name = _qualified_name(table.name, table, connection)
     now = str(_UTCNow().compile(dialect=connection.dialect))
     if connection.dialect.name == "sqlite":
-        trigger = preparer.quote(f"_sak_timestamps_{table.name}")
-        if table.schema is not None:
-            trigger = f"{preparer.quote_schema(table.schema)}.{trigger}"
+        trigger = _qualified_name(f"_sak_timestamps_{table.name}", table, connection)
         predicate = " AND ".join(
             f"{preparer.quote(column.name)} = NEW.{preparer.quote(column.name)}"
             for column in table.primary_key
