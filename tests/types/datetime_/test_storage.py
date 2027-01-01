@@ -147,18 +147,19 @@ def test_compare_values_handles_nulls() -> None:
     assert result is True
 
 
-@pytest.mark.parametrize("negate", [False, True])
-def test_membership_scales_mixed_precision(session: Session, negate: bool) -> None:
+@pytest.mark.parametrize(("operation", "expected"), [("in_", True), ("not_in", False)])
+def test_membership_scales_mixed_precision(
+    session: Session,
+    operation: str,
+    expected: bool,
+) -> None:
     value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
     seconds = literal(value, UTCDateTime())
     microseconds = literal(value, UTCDateTime(microseconds=True))
-    expression = (
-        seconds.not_in([microseconds]) if negate else seconds.in_([microseconds])
-    )
 
-    result = session.scalar(select(expression))
+    result = session.scalar(select(getattr(seconds, operation)([microseconds])))
 
-    assert result is not negate
+    assert result is expected
 
 
 def test_membership_with_matching_precision(session: Session) -> None:
@@ -171,19 +172,16 @@ def test_membership_with_matching_precision(session: Session) -> None:
     assert result is True
 
 
-@pytest.mark.parametrize("negate", [False, True])
-def test_mixed_precision_membership_preserves_null_semantics(
+@pytest.mark.parametrize("operation", ["in_", "not_in"])
+def test_membership_preserves_mixed_precision_null_semantics(
     session: Session,
-    negate: bool,
+    operation: str,
 ) -> None:
     value = dt.datetime(2024, 1, 1, tzinfo=dt.UTC)
     seconds = literal(value, UTCDateTime())
     different = literal(value + dt.timedelta(seconds=1), UTCDateTime(microseconds=True))
-    expression = (
-        seconds.not_in([different, None]) if negate else seconds.in_([different, None])
-    )
 
-    result = session.scalar(select(expression))
+    result = session.scalar(select(getattr(seconds, operation)([different, None])))
 
     assert result is None
 

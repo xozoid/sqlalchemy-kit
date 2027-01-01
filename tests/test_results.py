@@ -18,6 +18,9 @@ from sqlalchemy_kit import (
 from tests.models import Item
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from _pytest.fixtures import FixtureRequest
     from sqlalchemy.engine import ScalarResult
     from sqlalchemy.orm import Session
     from sqlalchemy.sql.elements import ClauseElement
@@ -33,6 +36,17 @@ if TYPE_CHECKING:
     )
 
 
+@pytest.fixture(params=["model", "column"], ids=["Item.yield_", "col0"])
+def stream(
+    request: FixtureRequest,
+    session: Session,
+    tracked_results: list[ScalarResult[object]],
+) -> ResultStream[object]:
+    if request.param == "model":
+        return Item.yield_()
+    return col0(session, select(Item.name))
+
+
 @pytest.mark.usefixtures("items")
 def test_to_dict_tuple_maps_remaining_columns(session: Session) -> None:
     result = to_dict_tuple(session, select(Item.id, Item.name, Item.id))
@@ -40,11 +54,21 @@ def test_to_dict_tuple_maps_remaining_columns(session: Session) -> None:
     assert result == {1: ("a", 1), 2: ("b", 2)}
 
 
-def test_to_dict_tuple_duplicate_keys_raise(session: Session) -> None:
+@pytest.mark.parametrize(
+    "converter",
+    [
+        pytest.param(to_dict, id="to_dict"),
+        pytest.param(to_dict_tuple, id="to_dict_tuple"),
+    ],
+)
+def test_dict_converters_reject_duplicate_keys(
+    session: Session,
+    converter: Callable[..., object],
+) -> None:
     session.add_all([Item(id=1, name="a"), Item(id=2, name="a")])
 
     with pytest.raises(ValueError, match="Duplicate lookup key"):
-        to_dict_tuple(session, select(Item.name, Item.id))
+        converter(session, select(Item.name, Item.id))
 
 
 @pytest.mark.usefixtures("items")
@@ -55,25 +79,23 @@ def test_col0_returns_selected_values(session: Session) -> None:
 
 
 @pytest.mark.usefixtures("items")
-@pytest.mark.parametrize("batch_size", [7, 100])
-def test_col0_uses_requested_batch_size(
+@pytest.mark.parametrize(
+    ("options", "batch_size"),
+    [
+        ({}, 100),
+        ({"yield_per": 7}, 7),
+        ({"yield_per": 100}, 100),
+    ],
+)
+def test_col0_uses_batch_size(
     session: Session,
     observed_yield_per: list[int | None],
+    options: dict[str, int],
     batch_size: int,
 ) -> None:
-    list(col0(session, select(Item.name), yield_per=batch_size))
+    list(col0(session, select(Item.name), **options))
 
     assert observed_yield_per == [batch_size]
-
-
-@pytest.mark.usefixtures("items")
-def test_col0_defaults_to_batch_size_100(
-    session: Session,
-    observed_yield_per: list[int | None],
-) -> None:
-    list(col0(session, select(Item.name)))
-
-    assert observed_yield_per == [100]
 
 
 @pytest.mark.usefixtures("items")
@@ -81,13 +103,6 @@ def test_to_dict_executes_select(session: Session) -> None:
     result = to_dict(session, select(Item.id, Item.name))
 
     assert result == {1: "a", 2: "b"}
-
-
-def test_to_dict_rejects_duplicate_keys(session: Session) -> None:
-    session.add_all([Item(id=1, name="a"), Item(id=2, name="a")])
-
-    with pytest.raises(ValueError, match="Duplicate lookup key"):
-        to_dict(session, select(Item.name, Item.id))
 
 
 @pytest.mark.usefixtures("items")
@@ -149,11 +164,10 @@ def test_any_compiles_for_sql_server(
 
 
 @pytest.mark.usefixtures("items")
-def test_col0_closes_result_after_partial_iteration(
-    session: Session,
+def test_stream_closes_result_after_partial_iteration(
     tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
 ) -> None:
-    stream = col0(session, select(Item.name))
     next(stream)
 
     stream.close()
@@ -162,45 +176,55 @@ def test_col0_closes_result_after_partial_iteration(
 
 
 @pytest.mark.usefixtures("items")
-def test_col0_closes_result_after_exhaustion(
-    session: Session,
+def test_stream_closes_result_after_exhaustion(
     tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
 ) -> None:
-    stream = col0(session, select(Item.name))
-
     list(stream)
 
     assert tracked_results[0].closed
 
 
-def test_col0_close_before_iteration_does_not_execute(
-    session: Session,
+def test_stream_close_before_iteration_does_not_execute(
     tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
 ) -> None:
-    stream = col0(session, select(Item.name))
-
     stream.close()
 
     assert tracked_results == []
 
 
 @pytest.mark.usefixtures("items")
-def test_col0_context_closes_after_break(
-    session: Session,
+def test_stream_context_closes_after_break(
     tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
 ) -> None:
-    with col0(session, select(Item.name)) as values:
+    with stream as values:
         for _ in values:
             break
 
     assert tracked_results[0].closed
 
 
-def test_col0_context_without_iteration_does_not_execute(
-    session: Session,
+def test_stream_context_without_iteration_does_not_execute(
     tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
 ) -> None:
-    with col0(session, select(Item.name)):
+    with stream:
         pass
 
     assert tracked_results == []
+
+
+@pytest.mark.usefixtures("items")
+def test_stream_context_propagates_exception(
+    tracked_results: list[ScalarResult[object]],
+    stream: ResultStream[object],
+) -> None:
+    next(stream)
+    msg = "failure"
+
+    with pytest.raises(ValueError, match="failure"), stream:
+        raise ValueError(msg)
+
+    assert tracked_results[0].closed

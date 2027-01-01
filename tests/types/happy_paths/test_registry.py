@@ -171,7 +171,11 @@ def test_descending_null_order_is_registered_for_both_operators(
 
 
 def test_arithmetic_case_defaults() -> None:
-    assert ArithmeticCase(2) == ArithmeticCase(2, reverse=False, as_expression=False)
+    case = ArithmeticCase(2)
+
+    assert case.value == 2
+    assert case.reverse is False
+    assert case.as_expression is False
 
 
 def test_division_operands_exclude_values_that_normalize_to_zero() -> None:

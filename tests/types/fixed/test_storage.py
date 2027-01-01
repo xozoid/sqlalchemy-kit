@@ -21,24 +21,35 @@ from tests.types.models import Amount
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import Session
 
 
 @pytest.mark.parametrize(
-    ("value", "scaled", "decimal"),
+    ("value", "scaled"),
     [
-        (Decimal("1.239"), 123, Decimal("1.23")),
-        (Decimal("-1.239"), -123, Decimal("-1.23")),
-        (Decimal("0.009"), 0, Decimal("0.00")),
+        (Decimal("1.239"), 123),
+        (Decimal("-1.239"), -123),
+        (Decimal("0.009"), 0),
     ],
 )
-def test_truncate_returns_scaled_integer_or_decimal(
-    value: Decimal,
-    scaled: int,
-    decimal: Decimal,
-) -> None:
-    assert _truncate(value, 2) == scaled
+def test_truncate_returns_scaled_integer(value: Decimal, scaled: int) -> None:
+    result = _truncate(value, 2)
+
+    assert result == scaled
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (Decimal("1.239"), Decimal("1.23")),
+        (Decimal("-1.239"), Decimal("-1.23")),
+        (Decimal("0.009"), Decimal("0.00")),
+    ],
+)
+def test_truncate_returns_decimal(value: Decimal, expected: Decimal) -> None:
     result = _truncate(value, 2, as_decimal=True)
-    assert result.as_tuple() == decimal.as_tuple()
+
+    assert result.as_tuple() == expected.as_tuple()
 
 
 Decimal2 = Annotated[Decimal, mapped_column(Fixed(precision=2))]
@@ -67,14 +78,16 @@ def decimal_model(
     [
         (Amount2, Decimal("-1.239"), -123),
         (Amount, Decimal("-1.23456789"), -1234),
+        (Amount, None, None),
+        (Amount2, None, None),
     ],
     indirect=["decimal_model"],
 )
 @pytest.mark.usefixtures("session")
-def test_decimal_stores_scaled_integer(
+def test_decimal_stores_scaled_integer_or_null(
     decimal_model: type[Amount | Amount2],
-    value: Decimal,
-    expected: int,
+    value: Decimal | None,
+    expected: int | None,
 ) -> None:
     decimal_model.create(value=value)
 
@@ -122,46 +135,11 @@ def test_decimal_reads_null(
 
 
 @pytest.mark.usefixtures("session")
-def test_decimal_writes_null(
-    decimal_model: type[Amount | Amount2],
-) -> None:
-    decimal_model.create(value=None)
-
-    result = list(
-        col0(
-            decimal_model.session(),
-            decimal_model.with_(type_coerce(decimal_model.value, BigInteger)),
-        ),
-    )
-
-    assert result == [None]
-
-
-@pytest.mark.usefixtures("session")
 def test_decimal_rejects_overflow(
     decimal_model: type[Amount | Amount2],
 ) -> None:
     with pytest.raises((OverflowError, DataError)):
         decimal_model.create(value=Decimal("1e30"))
-
-
-@pytest.mark.parametrize(
-    ("precision", "value", "stored", "restored"),
-    [
-        (6, Decimal("1.23456789"), 1234567, Decimal("1.234567")),
-        (9, Decimal("-1.2345678999"), -1234567899, Decimal("-1.234567899")),
-    ],
-)
-def test_decimal_storage_at_other_precisions(
-    engine: Engine,
-    precision: int,
-    value: Decimal,
-    stored: int,
-    restored: Decimal,
-) -> None:
-    column_type = Fixed(precision)
-    assert column_type.process_bind_param(value, engine.dialect) == stored
-    assert column_type.process_result_value(stored, engine.dialect) == restored
 
 
 @pytest.mark.parametrize("precision", [-1, 0])
@@ -171,37 +149,25 @@ def test_configurable_decimal_rejects_nonpositive_precision(precision: int) -> N
 
 
 @pytest.mark.parametrize(
-    ("model", "value", "expected"),
+    ("model", "initial", "value", "expected"),
     [
-        (Amount2, Decimal("-1.239"), Decimal("-1.23")),
-        (Amount, Decimal("-0.0009"), Decimal("0.000")),
-        (Amount, None, None),
+        (Amount2, {}, Decimal("-1.239"), Decimal("-1.23")),
+        (Amount, {}, Decimal("-0.0009"), Decimal("0.000")),
+        (Amount, {}, None, None),
+        (Amount2, {"value": Decimal("1.00")}, Decimal("2.345"), Decimal("2.34")),
     ],
 )
 def test_decimal_truncates_on_assignment(
     model: type[Amount | Amount2],
+    initial: dict[str, Decimal],
     value: Decimal | None,
     expected: Decimal | None,
 ) -> None:
-    instance = model()
+    instance = model(**initial)
 
     instance.value = value
 
     assert instance.value == expected
-
-
-def test_decimal_truncates_constructor_value() -> None:
-    instance = Amount(value=Decimal("0.123456789"))
-
-    assert instance.value == Decimal("0.123")
-
-
-def test_decimal_truncates_reassignment() -> None:
-    instance = Amount2(value=Decimal("1.00"))
-
-    instance.value = Decimal("2.345")
-
-    assert instance.value == Decimal("2.34")
 
 
 def test_decimal_accepts_minimum_precision() -> None:
@@ -242,60 +208,84 @@ def test_decimal_annotation_map_defaults_to_six_places() -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"),
-    [(Decimal("-1.239"), -123), (Decimal("-0.009"), 0)],
+    ("precision", "processor", "value", "expected"),
+    [
+        (2, "process_bind_param", Decimal("-1.239"), -123),
+        (2, "process_bind_param", Decimal("-0.009"), 0),
+        (6, "process_bind_param", Decimal("1.23456789"), 1234567),
+        (9, "process_bind_param", Decimal("-1.2345678999"), -1234567899),
+        (6, "process_result_value", 1234567, Decimal("1.234567")),
+        (9, "process_result_value", -1234567899, Decimal("-1.234567899")),
+        (3, "process_bind_param", Decimal("1.23456799999999999999999999999"), 1234),
+        (3, "process_bind_param", Decimal("-1.23456799999999999999999999999"), -1234),
+        (3, "process_result_value", 1234, Decimal("1.234")),
+        (3, "process_result_value", -1234, Decimal("-1.234")),
+    ],
 )
-def test_decimal_bind_truncates_negative_toward_zero(
+def test_decimal_processors_ignore_decimal_context(
     engine: Engine,
-    value: Decimal,
-    expected: int,
+    precision: int,
+    processor: str,
+    value: Decimal | int,
+    expected: Decimal | int,
 ) -> None:
-    result = Fixed(precision=2).process_bind_param(value, engine.dialect)
+    with localcontext() as context:
+        context.prec = 4
+        result = getattr(Fixed(precision), processor)(value, engine.dialect)
 
     assert result == expected
 
 
 @pytest.mark.parametrize(
-    "sign",
+    ("value", "expected"),
     [
-        pytest.param("+", id="positive"),
-        pytest.param("-", id="negative"),
+        (Decimal("0.123456789"), Decimal("0.123")),
+        (Decimal("1.23456799999999999999999999999"), Decimal("1.234")),
+        (Decimal("-1.23456799999999999999999999999"), Decimal("-1.234")),
     ],
 )
-def test_decimal_truncates_independently_of_decimal_context(
-    engine: Engine,
-    sign: str,
+def test_decimal_constructor_ignores_decimal_context(
+    value: Decimal,
+    expected: Decimal,
 ) -> None:
-    value = Decimal(f"{sign}1.23456799999999999999999999999")
-    expected = Decimal(f"{sign}1.234")
     with localcontext() as context:
         context.prec = 4
         instance = Amount(value=value)
-        stored = Fixed(3).process_bind_param(value, engine.dialect)
-        restored = Fixed(3).process_result_value(stored, engine.dialect)
+        result = instance.value
 
-    assert instance.value == expected
-    assert stored == (-1234 if sign == "-" else 1234)
-    assert restored == expected
+    assert result == expected
 
 
-@pytest.mark.usefixtures("session")
-@pytest.mark.parametrize("path", ["assignment", "crud", "native"])
-def test_decimal_update_paths(path: str) -> None:
+@pytest.fixture(params=["assignment", "crud", "native"])
+def updated_amount(request: pytest.FixtureRequest, session: Session) -> Amount:
+    """Return an amount updated through each supported write path."""
     item = Amount.create(value=Decimal(1))
     value = Decimal("-2.3459")
-    if path == "assignment":
+    if request.param == "assignment":
         item.value = value
-        Amount.session().flush()
-    elif path == "crud":
+        session.flush()
+    elif request.param == "crud":
         Amount.update({"value": value}, Amount.id == item.id)
     else:
-        Amount.session().execute(
-            update(Amount).where(Amount.id == item.id).values(value=value),
-        )
-    assert item.value == Decimal("-2.345")
-    Amount.session().expunge_all()
-    assert Amount.one().value == Decimal("-2.345")
+        session.execute(update(Amount).where(Amount.id == item.id).values(value=value))
+    return item
+
+
+def test_decimal_update_normalizes_live_value(updated_amount: Amount) -> None:
+    result = updated_amount.value
+
+    assert result == Decimal("-2.345")
+
+
+def test_decimal_update_persists_truncated_value(
+    updated_amount: Amount,
+    session: Session,
+) -> None:
+    session.expunge_all()
+
+    result = Amount.one().value
+
+    assert result == Decimal("-2.345")
 
 
 def test_decimal_rejects_nonfinite_value() -> None:

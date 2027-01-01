@@ -10,63 +10,52 @@ from sqlalchemy.orm import Session, object_session
 from sqlalchemy_kit import CRUDMixin, ResultStream
 from tests.models import Item
 
+columns = (Item.id, Item.name)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from sqlalchemy.engine import ScalarResult
     from sqlalchemy.sql.elements import ColumnElement
 
     assert_type(Item.where(), Select[Item])
-    assert_type(Item.with_(Item.name), Select[str])
-    assert_type(Item.with_(Item.id, Item.name), Select[int, str])
     assert_type(
-        Item.with_(Item.id, Item.name, Item.id, Item.name, Item.id, Item.name),
+        Item.with_(Item.id),
+        Select[int],
+    )
+    assert_type(
+        Item.with_(*columns),
+        Select[int, str],
+    )
+    assert_type(
+        Item.with_(*columns, Item.id),
+        Select[int, str, int],
+    )
+    assert_type(
+        Item.with_(*columns, *columns),
+        Select[int, str, int, str],
+    )
+    assert_type(
+        Item.with_(*columns, *columns, Item.id),
+        Select[int, str, int, str, int],
+    )
+    assert_type(
+        Item.with_(*columns, *columns, *columns),
         Select[int, str, int, str, int, str],
     )
     assert_type(
-        Item.with_(Item.id, Item.name, Item.id, Item.name, Item.id, Item.name, Item.id),
+        Item.with_(*columns, *columns, *columns, Item.id),
         Select[int, str, int, str, int, str, int],
     )
     assert_type(
-        Item.with_(
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-        ),
+        Item.with_(*columns, *columns, *columns, *columns),
         Select[int, str, int, str, int, str, int, str],
     )
     assert_type(
-        Item.with_(
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-        ),
+        Item.with_(*columns, *columns, *columns, *columns, Item.id),
         Select[int, str, int, str, int, str, int, str, int],
     )
     assert_type(
-        Item.with_(
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-            Item.id,
-            Item.name,
-        ),
+        Item.with_(*columns, *columns, *columns, *columns, *columns),
         Select[int, str, int, str, int, str, int, str, int, str],
     )
     assert_type(Item.yield_(), ResultStream[Item])
@@ -96,18 +85,9 @@ def test_with_selects_filtered_columns(session: Session) -> None:
 
 @pytest.mark.usefixtures("items")
 def test_with_selects_ten_columns(session: Session) -> None:
-    statement = Item.with_(
-        Item.id,
-        Item.name,
-        Item.id,
-        Item.name,
-        Item.id,
-        Item.name,
-        Item.id,
-        Item.name,
-        Item.id,
-        Item.name,
-    ).where(Item.id == 1)
+    statement = Item.with_(*columns, *columns, *columns, *columns, *columns).where(
+        Item.id == 1,
+    )
 
     result = session.execute(statement).one()
 
@@ -377,42 +357,3 @@ def test_rollback_restores_rows(
     names = session.scalars(select(Item.name).order_by(Item.id)).all()
 
     assert names == ["a", "b"]
-
-
-@pytest.mark.usefixtures("items")
-def test_yield_closes_result_after_partial_iteration(
-    tracked_results: list[ScalarResult[object]],
-) -> None:
-    stream = Item.yield_()
-    next(stream)
-
-    stream.close()
-
-    assert tracked_results[0].closed
-
-
-@pytest.mark.usefixtures("items")
-def test_yield_context_closes_after_break(
-    tracked_results: list[ScalarResult[object]],
-) -> None:
-    with Item.yield_() as items:
-        for _ in items:
-            break
-
-    assert tracked_results[0].closed
-
-
-@pytest.mark.usefixtures("items")
-def test_yield_context_propagates_exception(
-    tracked_results: list[ScalarResult[object]],
-) -> None:
-    def fail_stream() -> None:
-        with Item.yield_() as items:
-            next(items)
-            msg = "failure"
-            raise ValueError(msg)
-
-    with pytest.raises(ValueError, match="failure"):
-        fail_stream()
-
-    assert tracked_results[0].closed

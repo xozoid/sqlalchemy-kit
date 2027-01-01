@@ -77,30 +77,33 @@ def test_membership_with_null_preserves_unknown(
 
 
 @pytest.mark.parametrize("precisions", [(2, 3), (3, 2)])
-@pytest.mark.parametrize("operation", ["is_distinct_from", "is_not_distinct_from"])
 @pytest.mark.parametrize(
-    ("left_value", "right_value", "distinct"),
+    ("left_value", "right_value", "operation", "expected"),
     [
-        (Decimal(1), Decimal(1), False),
-        (Decimal(1), Decimal(2), True),
-        (None, Decimal(1), True),
-        (None, None, False),
+        (Decimal(1), Decimal(1), "is_distinct_from", False),
+        (Decimal(1), Decimal(1), "is_not_distinct_from", True),
+        (Decimal(1), Decimal(2), "is_distinct_from", True),
+        (Decimal(1), Decimal(2), "is_not_distinct_from", False),
+        (None, Decimal(1), "is_distinct_from", True),
+        (None, Decimal(1), "is_not_distinct_from", False),
+        (None, None, "is_distinct_from", False),
+        (None, None, "is_not_distinct_from", True),
     ],
 )
 def test_identity_aligns_precisions(
     connection: Connection,
     precisions: tuple[int, int],
-    operation: str,
     left_value: Decimal | None,
     right_value: Decimal | None,
-    distinct: bool,
+    operation: str,
+    expected: bool,
 ) -> None:
     left = literal(left_value, Fixed(precisions[0]))
     right = literal(right_value, Fixed(precisions[1]))
 
     result = connection.scalar(select(getattr(left, operation)(right)))
 
-    assert result is (distinct if operation == "is_distinct_from" else not distinct)
+    assert result is expected
 
 
 def test_range_aligns_precisions(connection: Connection) -> None:

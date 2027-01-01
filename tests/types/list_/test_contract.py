@@ -59,21 +59,23 @@ def test_map_applies_to_mapped_list_annotation() -> None:
 
 
 @pytest.mark.parametrize(
-    "operation",
+    ("operation", "arguments"),
     [
-        "__lt__",
-        "__le__",
-        "__gt__",
-        "__ge__",
-        "asc",
-        "desc",
-        "nulls_first",
-        "nulls_last",
+        ("__lt__", ([1],)),
+        ("__le__", ([1],)),
+        ("__gt__", ([1],)),
+        ("__ge__", ([1],)),
+        ("asc", ()),
+        ("desc", ()),
+        ("nulls_first", ()),
+        ("nulls_last", ()),
     ],
 )
-def test_list_rejects_sql_ordering(operation: str) -> None:
+def test_list_rejects_sql_ordering(
+    operation: str,
+    arguments: tuple[object, ...],
+) -> None:
     values = column("values", List(int))
-    arguments = ([1],) if operation.startswith("__") else ()
 
     with pytest.raises(NotImplementedError):
         getattr(values, operation)(*arguments)

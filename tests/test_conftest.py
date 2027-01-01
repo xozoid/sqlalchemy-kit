@@ -3,12 +3,17 @@ from __future__ import annotations
 from decimal import Decimal
 from enum import StrEnum
 from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy import func, literal
 
 from sqlalchemy_kit.types import Fixed, UTCDateTime
+from tests.conftest import reset_postgres
 from tests.types.models import Amount
+
+if TYPE_CHECKING:
+    from psycopg import Connection
 
 
 class CallableInstance:
@@ -50,6 +55,24 @@ def test_parameter_uses_descriptive_id(
     expected: str,
     request: pytest.FixtureRequest,
 ) -> None:
-    node_name = request.node.name
+    assert request.node.name.endswith(f"[{expected}-{expected}]")
 
-    assert node_name.endswith(f"[{expected}-{expected}]")
+
+def test_reset_postgres_drops_user_schemas_and_recreates_public(
+    postgres_database: Connection[Any],
+) -> None:
+    reset_postgres(postgres_database)
+
+    with postgres_database.cursor() as cursor:
+        cursor.execute("CREATE TABLE public.fixture_test (id integer)")
+        cursor.execute('CREATE SCHEMA "fixture test"')
+        cursor.execute('CREATE TABLE "fixture test".items (id integer)')
+
+    reset_postgres(postgres_database)
+
+    with postgres_database.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('public.fixture_test')")
+        assert cursor.fetchone() == (None,)
+        cursor.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'fixture test'")
+        assert cursor.fetchone() is None
+        cursor.execute("CREATE TABLE public.fixture_test (id integer)")

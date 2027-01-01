@@ -17,6 +17,8 @@ from tests.types.models import Amount, Event
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from tests.types.normalize.conftest import PendingAssignment
+
 
 def test_database_load_skips_normalization(
     session: Session,
@@ -111,24 +113,21 @@ def test_binding_preserves_assigned_state(
 
 def test_persisted_assignment_normalizes_on_first_read(
     session: Session,
-    pending_assignment: tuple[
-        Amount | Event,
-        object,
-        object,
-        MagicMock,
-    ],
+    pending_assignment: PendingAssignment,
 ) -> None:
-    item, raw, normalized, normalize = pending_assignment
-    normalize.assert_not_called()
+    pending_assignment.normalize.assert_not_called()
 
-    result = item.value
+    result = pending_assignment.item.value
 
-    assert result == normalized
-    assert repr(result) == repr(normalized)
-    assert normalize.call_count == 1
-    assert inspect(item).attrs.value.loaded_value is raw
-    assert item in session.dirty
-    assert session.is_modified(item)
+    assert result == pending_assignment.normalized
+    assert repr(result) == repr(pending_assignment.normalized)
+    assert pending_assignment.normalize.call_count == 1
+    assert (
+        inspect(pending_assignment.item).attrs.value.loaded_value
+        is pending_assignment.raw
+    )
+    assert pending_assignment.item in session.dirty
+    assert session.is_modified(pending_assignment.item)
 
 
 def test_refresh_skips_normalization(
